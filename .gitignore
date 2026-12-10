@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Build & Cache
+dist/
+.vite/
+*.tsbuildinfo
+backend/.cache/
+backend/renders/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local media & project exports
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.local.json

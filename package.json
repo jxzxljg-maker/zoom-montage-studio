@@ -1,0 +1,9 @@
+{
+  "name": "zoom-montage-studio",
+  "private": true,
+  "scripts": {
+    "dev:web": "pnpm --filter @zoom-montage/frontend dev",
+    "build:web": "pnpm --filter @zoom-montage/frontend build",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
