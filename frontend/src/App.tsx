@@ -7,48 +7,77 @@ import {
 } from "@zoom-montage/core";
 import {
   ArrowDown,
+  ArrowDownToLine,
   ArrowUp,
+  ArrowUpToLine,
   CheckCircle2,
   Circle,
   Film,
   FolderOpen,
+  ImagePlus,
   Music,
   Play,
-  RefreshCw,
   Save,
   Sliders,
   Trash2,
 } from "lucide-react";
 import {
-  browseAudio,
   browseFolder,
   getRenderStatus,
+  openFolderInExplorer,
   saveProject,
   scanFolder,
   startRender,
   thumbUrl,
+  uploadAudio,
+  uploadImages,
   type ProjectData,
   type RenderStatusResponse,
   type ScannedImage,
 } from "./api";
 import { CalibrationCanvas } from "./components/CalibrationCanvas";
 import { PreviewPlayer } from "./components/PreviewPlayer";
+import { RenderResultModal } from "./components/RenderResultModal";
+import { UploadModal } from "./components/UploadModal";
 
 const DEFAULT_BOX: PipBox = { x: 0.72, y: 0.14, scale: 0.18 };
+const MAX_HISTORY = 80;
+
+interface EditorSnapshot {
+  images: ScannedImage[];
+  boxesByPath: Record<string, PipBox>;
+  calibratedByPath: Record<string, boolean>;
+}
 
 export default function App() {
-  const [folderInput, setFolderInput] = useState("");
   const [folderPath, setFolderPath] = useState("");
   const [images, setImages] = useState<ScannedImage[]>([]);
-  const [loadingFolder, setLoadingFolder] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
-
-  // 标定状态：boxesByPath[fgImage.path] 表示 fgImage 嵌在下一张底图中的位置
   const [boxesByPath, setBoxesByPath] = useState<Record<string, PipBox>>({});
   const [calibratedByPath, setCalibratedByPath] = useState<Record<string, boolean>>({});
-  // 当前正在编辑的过渡索引 k（表示把 images[k] 摆进 images[(k+1)%n] 中）
   const [activeTransitionIdx, setActiveTransitionIdx] = useState(0);
+
+  // V2：撤销 / 重做历史栈
+  const [historyPast, setHistoryPast] = useState<EditorSnapshot[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<EditorSnapshot[]>([]);
+
+  // V2：UI 模式（简单版 vs 详细版）+ 工作模式（标定 vs 实时预览）+ 全屏标定
+  const [uiLevel, setUiLevel] = useState<"simple" | "pro">("pro");
   const [mode, setMode] = useState<"calibrate" | "preview">("calibrate");
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // V2：弹窗状态（上传图片/音频弹窗、成片播放弹窗）
+  const [uploadModalMode, setUploadModalMode] = useState<"images" | "audio" | null>(null);
+  const [showRenderModal, setShowRenderModal] = useState(false);
+
+  // V2：左侧列表拖拽排序状态
+  const thumbListRef = useRef<HTMLDivElement>(null);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [dragOverInfo, setDragOverInfo] = useState<{ idx: number; pos: "top" | "bottom" } | null>(
+    null
+  );
+
+  const [errorMsg, setErrorMsg] = useState("");
+  const [saveToast, setSaveToast] = useState("");
 
   // 画幅比例设置
   const [aspectPresetId, setAspectPresetId] = useState("19.5:9");
@@ -57,26 +86,83 @@ export default function App() {
 
   // 节奏与 BGM 设置
   const [loop, setLoop] = useState(true);
-  const [holdFrames, setHoldFrames] = useState(4); // 默认一拍四 7.5fps
+  const [holdFrames, setHoldFrames] = useState(4);
   const [stillBeats, setStillBeats] = useState(2);
   const [timingMode, setTimingMode] = useState<"uniform" | "bgm_fit" | "custom">("uniform");
   const [uniformSecPerShot, setUniformSecPerShot] = useState(0.95);
   const [customBeats, setCustomBeats] = useState<number[]>([]);
   const [customEndTime, setCustomEndTime] = useState(13.43);
   const [audioPath, setAudioPath] = useState("");
+  const [audioName, setAudioName] = useState("");
   const [audioDuration, setAudioDuration] = useState(0);
 
   // 渲染导出设置
   const [outputWidth, setOutputWidth] = useState(2560);
   const [outputFilename, setOutputFilename] = useState("zoom_montage_2k.mp4");
   const [renderJob, setRenderJob] = useState<RenderStatusResponse | null>(null);
-  const [saveToast, setSaveToast] = useState("");
+
+  // 历史栈辅助：推入当前快照后再变更状态
+  const pushHistory = useCallback(
+    (curSnap: EditorSnapshot) => {
+      setHistoryPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), curSnap]);
+      setHistoryFuture([]);
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistoryPast((past) => {
+      if (past.length === 0) return past;
+      const previous = past[past.length - 1];
+      setHistoryFuture((fut) => [
+        { images, boxesByPath, calibratedByPath },
+        ...fut.slice(0, MAX_HISTORY - 1),
+      ]);
+      setImages(previous.images);
+      setBoxesByPath(previous.boxesByPath);
+      setCalibratedByPath(previous.calibratedByPath);
+      setActiveTransitionIdx((idx) => Math.max(0, Math.min(idx, Math.max(0, previous.images.length - 1))));
+      return past.slice(0, -1);
+    });
+  }, [images, boxesByPath, calibratedByPath]);
+
+  const handleRedo = useCallback(() => {
+    setHistoryFuture((fut) => {
+      if (fut.length === 0) return fut;
+      const next = fut[0];
+      setHistoryPast((past) => [
+        ...past.slice(-(MAX_HISTORY - 1)),
+        { images, boxesByPath, calibratedByPath },
+      ]);
+      setImages(next.images);
+      setBoxesByPath(next.boxesByPath);
+      setCalibratedByPath(next.calibratedByPath);
+      setActiveTransitionIdx((idx) => Math.max(0, Math.min(idx, Math.max(0, next.images.length - 1))));
+      return fut.slice(1);
+    });
+  }, [images, boxesByPath, calibratedByPath]);
+
+  // 全局快捷键：Ctrl+Z 撤销，Ctrl+Shift+Z / Ctrl+Y 重做
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   // 计算目标画幅比
   const targetRatio = useMemo(() => {
-    if (aspectPresetId === "auto") {
-      return images[0]?.ratio || 19.5 / 9;
-    }
+    if (aspectPresetId === "auto") return images[0]?.ratio || 19.5 / 9;
     if (aspectPresetId === "custom") {
       return customRatioH > 0 ? customRatioW / customRatioH : 16 / 9;
     }
@@ -89,7 +175,6 @@ export default function App() {
     [outputWidth, targetRatio]
   );
 
-  // 计算最终生效的卡点时间数组（长度 = transitions + 1）
   const transitionsCount = loop ? images.length : Math.max(0, images.length - 1);
 
   const { beatTimes, endTime } = useMemo(() => {
@@ -112,7 +197,6 @@ export default function App() {
       return { beatTimes: arr, endTime: Number(audioDuration.toFixed(3)) };
     }
 
-    // uniform 每张固定秒数
     const arr = Array.from({ length: transitionsCount + 1 }, (_, i) =>
       Number((i * uniformSecPerShot).toFixed(3))
     );
@@ -138,97 +222,99 @@ export default function App() {
     [images, boxesByPath]
   );
 
-  // 导入扫描目录
-  const handleScan = async (pathToScan: string) => {
-    const cleaned = pathToScan.trim();
-    if (!cleaned) return;
-    setLoadingFolder(true);
-    setErrorMsg("");
-    try {
-      const res = await scanFolder(cleaned);
-      setFolderPath(res.folder_path);
-      setFolderInput(res.folder_path);
+  // 统一应用扫描/上传返回的结果
+  const applyScanResponse = (res: Awaited<ReturnType<typeof scanFolder>>, isAppend = false) => {
+    setFolderPath(res.folder_path);
+    setHistoryPast([]);
+    setHistoryFuture([]);
 
-      let ordered = res.images;
-      const proj = res.saved_project;
-      if (proj) {
-        // 按已保存工程恢复顺序与标定参数
-        const byPath = new Map(res.images.map((im) => [im.path, im]));
-        const restored: ScannedImage[] = [];
-        for (const p of proj.orderPaths || []) {
-          const hit = byPath.get(p);
-          if (hit) {
-            restored.push(hit);
-            byPath.delete(p);
-          }
-        }
-        // 新加入的图片追加到末尾
-        for (const rest of byPath.values()) restored.push(rest);
-        ordered = restored;
-
-        setBoxesByPath(proj.boxesByPath || {});
-        setCalibratedByPath(proj.calibratedByPath || {});
-        if (proj.aspectPresetId) setAspectPresetId(proj.aspectPresetId);
-        if (proj.customRatioW) setCustomRatioW(proj.customRatioW);
-        if (proj.customRatioH) setCustomRatioH(proj.customRatioH);
-        if (typeof proj.loop === "boolean") setLoop(proj.loop);
-        if (proj.holdFrames) setHoldFrames(proj.holdFrames);
-        if (proj.stillBeats) setStillBeats(proj.stillBeats);
-        if (proj.timingMode) setTimingMode(proj.timingMode);
-        if (proj.uniformSecPerShot) setUniformSecPerShot(proj.uniformSecPerShot);
-        if (proj.beatTimes) setCustomBeats(proj.beatTimes);
-        if (proj.endTime) setCustomEndTime(proj.endTime);
-        if (proj.audioPath) setAudioPath(proj.audioPath);
-        if (proj.audioDuration) setAudioDuration(proj.audioDuration);
-        if (proj.outputWidth) setOutputWidth(proj.outputWidth);
-        if (proj.outputFilename) setOutputFilename(proj.outputFilename);
-        setSaveToast("已自动恢复上次工程进度");
-      } else {
-        setBoxesByPath({});
-        setCalibratedByPath({});
-      }
-
-      setImages(ordered);
-      setActiveTransitionIdx(0);
-      setMode("calibrate");
-    } catch (e: any) {
-      setErrorMsg(e.message || "扫描文件夹失败");
-    } finally {
-      setLoadingFolder(false);
+    if (isAppend && images.length > 0) {
+      const existingPaths = new Set(images.map((im) => im.path));
+      const newlyAdded = res.images.filter((im) => !existingPaths.has(im.path));
+      setImages((prev) => [...prev, ...newlyAdded]);
+      setSaveToast(`已追加 ${newlyAdded.length} 张新图片`);
+      return;
     }
+
+    let ordered = res.images;
+    const proj = res.saved_project;
+    if (proj) {
+      const byPath = new Map(res.images.map((im) => [im.path, im]));
+      const restored: ScannedImage[] = [];
+      for (const p of proj.orderPaths || []) {
+        const hit = byPath.get(p);
+        if (hit) {
+          restored.push(hit);
+          byPath.delete(p);
+        }
+      }
+      for (const rest of byPath.values()) restored.push(rest);
+      ordered = restored;
+
+      setBoxesByPath(proj.boxesByPath || {});
+      setCalibratedByPath(proj.calibratedByPath || {});
+      if (proj.aspectPresetId) setAspectPresetId(proj.aspectPresetId);
+      if (proj.customRatioW) setCustomRatioW(proj.customRatioW);
+      if (proj.customRatioH) setCustomRatioH(proj.customRatioH);
+      if (typeof proj.loop === "boolean") setLoop(proj.loop);
+      if (proj.holdFrames) setHoldFrames(proj.holdFrames);
+      if (proj.stillBeats) setStillBeats(proj.stillBeats);
+      if (proj.timingMode) setTimingMode(proj.timingMode);
+      if (proj.uniformSecPerShot) setUniformSecPerShot(proj.uniformSecPerShot);
+      if (proj.beatTimes) setCustomBeats(proj.beatTimes);
+      if (proj.endTime) setCustomEndTime(proj.endTime);
+      if (proj.audioPath) {
+        setAudioPath(proj.audioPath);
+        setAudioName(proj.audioPath.split(/[\\/]/).pop() || "");
+      }
+      if (proj.audioDuration) setAudioDuration(proj.audioDuration);
+      if (proj.outputWidth) setOutputWidth(proj.outputWidth);
+      if (proj.outputFilename) setOutputFilename(proj.outputFilename);
+      setSaveToast("已自动恢复上次工程进度");
+    } else {
+      setBoxesByPath({});
+      setCalibratedByPath({});
+    }
+
+    setImages(ordered);
+    setActiveTransitionIdx(0);
+    setMode("calibrate");
+  };
+
+  const handleScanFolderPath = async (pathToScan: string) => {
+    setErrorMsg("");
+    const res = await scanFolder(pathToScan);
+    applyScanResponse(res, false);
   };
 
   const handleBrowseFolder = async () => {
-    try {
-      const picked = await browseFolder();
-      if (picked) {
-        setFolderInput(picked);
-        await handleScan(picked);
-      }
-    } catch (e: any) {
-      setErrorMsg(e.message || "打开系统目录对话框失败");
+    setErrorMsg("");
+    const picked = await browseFolder();
+    if (picked) {
+      await handleScanFolderPath(picked);
     }
   };
 
-  const handleBrowseAudio = async () => {
-    try {
-      const res = await browseAudio();
-      if (res.path) {
-        setAudioPath(res.path);
-        setAudioDuration(res.duration);
-        if (res.duration > 1) {
-          setTimingMode("bgm_fit");
-        }
-      }
-    } catch (e: any) {
-      setErrorMsg(e.message || "选择音频失败");
-    }
+  const handleUploadImages = async (files: File[]) => {
+    setErrorMsg("");
+    const isAppend = Boolean(folderPath && images.length > 0);
+    const res = await uploadImages(files, isAppend ? folderPath : "");
+    applyScanResponse(res, isAppend);
   };
 
-  // 自动防抖保存工程到文件夹内 .zoom-montage-project.json
+  const handleUploadAudio = async (file: File) => {
+    setErrorMsg("");
+    const res = await uploadAudio(file, folderPath);
+    setAudioPath(res.path);
+    setAudioName(res.filename);
+    setAudioDuration(res.duration);
+    if (res.duration > 1) setTimingMode("bgm_fit");
+  };
+
+  // 自动保存工程 JSON
   const buildProjectSnapshot = useCallback((): ProjectData => {
     return {
-      version: 1,
+      version: 2,
       aspectPresetId,
       customRatioW,
       customRatioH,
@@ -281,19 +367,36 @@ export default function App() {
     };
   }, [folderPath, images.length, buildProjectSnapshot]);
 
-  // 标定操作
+  // 标定画布当前小图 / 大图
   const fgIndex = images.length > 0 ? activeTransitionIdx % images.length : 0;
   const bgIndex = images.length > 0 ? (activeTransitionIdx + 1) % images.length : 0;
   const fgImage = images[fgIndex];
   const bgImage = images[bgIndex];
   const currentBox = fgImage ? boxesByPath[fgImage.path] ?? DEFAULT_BOX : DEFAULT_BOX;
 
-  const updateCurrentBox = useCallback(
+  // 拖动中的实时更新（不进历史栈）
+  const liveStartSnapRef = useRef<EditorSnapshot | null>(null);
+  const handleChangeBoxLive = useCallback(
     (next: PipBox) => {
       if (!fgImage) return;
+      if (!liveStartSnapRef.current) {
+        liveStartSnapRef.current = { images, boxesByPath, calibratedByPath };
+      }
       setBoxesByPath((prev) => ({ ...prev, [fgImage.path]: clampPipBox(next) }));
     },
-    [fgImage]
+    [fgImage, images, boxesByPath, calibratedByPath]
+  );
+
+  // 松手或一次性操作（居中、重置、方向键、数值输入）提交历史快照
+  const handleCommitBox = useCallback(
+    (next: PipBox) => {
+      if (!fgImage) return;
+      const snapToPush = liveStartSnapRef.current ?? { images, boxesByPath, calibratedByPath };
+      liveStartSnapRef.current = null;
+      pushHistory(snapToPush);
+      setBoxesByPath((prev) => ({ ...prev, [fgImage.path]: clampPipBox(next) }));
+    },
+    [fgImage, images, boxesByPath, calibratedByPath, pushHistory]
   );
 
   const handleConfirmNext = useCallback(() => {
@@ -309,24 +412,63 @@ export default function App() {
     setActiveTransitionIdx((idx) => (idx <= 0 ? maxIdx : idx - 1));
   }, [images.length, loop]);
 
-  // 排序操作
-  const moveImage = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= images.length) return;
+  // 序列重排操作（全部接入 Undo/Redo 历史栈）
+  const reorderImages = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || toIdx >= images.length) return;
+    pushHistory({ images, boxesByPath, calibratedByPath });
     setImages((prev) => {
       const copy = [...prev];
-      [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
       return copy;
     });
+    if (activeTransitionIdx === fromIdx) {
+      setActiveTransitionIdx(toIdx);
+    }
   };
 
   const removeImage = (idx: number) => {
     if (images.length <= 2) return;
+    pushHistory({ images, boxesByPath, calibratedByPath });
     setImages((prev) => prev.filter((_, i) => i !== idx));
     setActiveTransitionIdx((cur) => Math.max(0, Math.min(cur, images.length - 2)));
   };
 
-  // 一键启动本地高清渲染并轮询进度
+  // 拖拽列表时的边缘自动滚动
+  const handleThumbDragOver = (idx: number) => (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (dragIdx === null || dragIdx === idx) return;
+
+    const listEl = thumbListRef.current;
+    if (listEl) {
+      const rect = listEl.getBoundingClientRect();
+      const edgeZone = 54;
+      if (e.clientY - rect.top < edgeZone) {
+        listEl.scrollTop -= 14;
+      } else if (rect.bottom - e.clientY < edgeZone) {
+        listEl.scrollTop += 14;
+      }
+    }
+
+    const cardRect = e.currentTarget.getBoundingClientRect();
+    const pos = e.clientY < cardRect.top + cardRect.height / 2 ? "top" : "bottom";
+    setDragOverInfo({ idx, pos });
+  };
+
+  const handleThumbDrop = (targetIdx: number) => (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (dragIdx === null) return;
+    let insertIdx = targetIdx;
+    if (dragOverInfo && dragOverInfo.pos === "bottom") {
+      insertIdx = targetIdx + 1;
+    }
+    if (dragIdx < insertIdx) insertIdx -= 1;
+    reorderImages(dragIdx, Math.max(0, Math.min(images.length - 1, insertIdx)));
+    setDragIdx(null);
+    setDragOverInfo(null);
+  };
+
+  // 渲染导出
   const handleStartRender = async () => {
     if (!folderPath || images.length < 2) return;
     setErrorMsg("");
@@ -362,6 +504,8 @@ export default function App() {
           setRenderJob(st);
           if (st.status === "running") {
             window.setTimeout(poll, 500);
+          } else if (st.status === "done") {
+            setShowRenderModal(true);
           }
         } catch (err: any) {
           setErrorMsg(err.message || "查询渲染进度失败");
@@ -374,36 +518,22 @@ export default function App() {
   };
 
   const calibratedCount = images.filter((im) => calibratedByPath[im.path]).length;
+  const isSimple = uiLevel === "simple";
 
   return (
     <div className="app-shell">
       {/* 顶部工具栏 */}
       <header className="topbar">
-        <div className="brand">ZOOM MONTAGE STUDIO</div>
+        <div className="brand">ZOOM MONTAGE V2</div>
 
-        <button onClick={handleBrowseFolder} disabled={loadingFolder}>
-          <FolderOpen size={14} /> 选择文件夹
-        </button>
-
-        <input
-          type="text"
-          className="folder-input"
-          placeholder="输入或粘贴本地/NAS图片文件夹路径，例如 Y:\5ai自媒体\..."
-          value={folderInput}
-          onChange={(e) => setFolderInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") handleScan(folderInput);
-          }}
-        />
-
-        <button onClick={() => handleScan(folderInput)} disabled={loadingFolder || !folderInput}>
-          <RefreshCw size={13} /> 导入
+        <button className="primary" onClick={() => setUploadModalMode("images")}>
+          <ImagePlus size={14} /> {images.length > 0 ? "添加 / 换文件夹" : "导入图片"}
         </button>
 
         <select
           value={aspectPresetId}
           onChange={(e) => setAspectPresetId(e.target.value)}
-          title="选择目标画幅比例"
+          title="选择画幅比例"
         >
           {ASPECT_RATIO_PRESETS.map((p) => (
             <option key={p.id} value={p.id}>
@@ -436,10 +566,35 @@ export default function App() {
         <div className="spacer" />
 
         {saveToast && (
-          <span style={{ fontSize: 11, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
+          <span
+            style={{
+              fontSize: 11,
+              color: "var(--muted)",
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
+              whiteSpace: "nowrap",
+            }}
+          >
             <Save size={12} /> {saveToast}
           </span>
         )}
+
+        {/* 简单版 / 详细版 随时切换 */}
+        <div className="mode-tabs" title="随时切换界面复杂度，数据完全保留">
+          <button
+            className={isSimple ? "active" : ""}
+            onClick={() => setUiLevel("simple")}
+          >
+            简单版
+          </button>
+          <button
+            className={!isSimple ? "active" : ""}
+            onClick={() => setUiLevel("pro")}
+          >
+            详细版
+          </button>
+        </div>
 
         <div className="mode-tabs">
           <button
@@ -451,7 +606,10 @@ export default function App() {
           </button>
           <button
             className={mode === "preview" ? "active" : ""}
-            onClick={() => setMode("preview")}
+            onClick={() => {
+              setIsFullscreen(false);
+              setMode("preview");
+            }}
             disabled={images.length < 2}
           >
             <Play size={13} /> 实时预览
@@ -473,86 +631,120 @@ export default function App() {
         </div>
       )}
 
-      {/* 主三栏工作区 */}
-      <div className="workspace">
-        {/* 左栏：照片序列与排序 */}
-        <aside className="sidebar">
-          <div className="sidebar-header">
-            <span>图片序列 ({images.length})</span>
-            <span style={{ color: "var(--accent)" }}>
-              已标 {calibratedCount}/{images.length}
-            </span>
-          </div>
-          <div className="thumb-list">
-            {images.map((im, idx) => {
-              const isNonLoopLast = !loop && idx === images.length - 1;
-              const isActive = idx === activeTransitionIdx;
-              const nextNum = ((idx + 1) % images.length) + 1;
-              const done = Boolean(calibratedByPath[im.path]);
+      {/* 主工作区 */}
+      <div
+        className={`workspace ${isFullscreen ? "fullscreen" : isSimple ? "simple" : ""}`}
+      >
+        {/* 左栏：支持长按拖拽自动滚动 + 置顶/置底 */}
+        {!isFullscreen && (
+          <aside className="sidebar">
+            <div className="sidebar-header">
+              <span>图片序列 ({images.length})</span>
+              <span style={{ color: "var(--accent)" }}>
+                已标 {calibratedCount}/{images.length}
+              </span>
+            </div>
+            <div className="thumb-list" ref={thumbListRef}>
+              {images.map((im, idx) => {
+                const isNonLoopLast = !loop && idx === images.length - 1;
+                const isActive = idx === activeTransitionIdx;
+                const nextNum = ((idx + 1) % images.length) + 1;
+                const done = Boolean(calibratedByPath[im.path]);
+                const isOverTop = dragOverInfo?.idx === idx && dragOverInfo.pos === "top";
+                const isOverBot = dragOverInfo?.idx === idx && dragOverInfo.pos === "bottom";
 
-              return (
-                <div
-                  key={im.path}
-                  className={`thumb-card ${isActive ? "active" : ""}`}
-                  onClick={() => {
-                    if (!isNonLoopLast) {
-                      setActiveTransitionIdx(idx);
-                      setMode("calibrate");
-                    }
-                  }}
-                >
-                  <div className="thumb-img-wrap">
-                    <img src={thumbUrl(im.path, 240)} alt={im.name} loading="lazy" />
-                    <span className="thumb-idx">{String(idx + 1).padStart(2, "0")}</span>
-                  </div>
-                  <div className="thumb-meta">
-                    <div className="thumb-name" title={im.name}>
-                      {im.name}
+                return (
+                  <div
+                    key={im.path}
+                    draggable
+                    onDragStart={() => setDragIdx(idx)}
+                    onDragOver={handleThumbDragOver(idx)}
+                    onDrop={handleThumbDrop(idx)}
+                    onDragEnd={() => {
+                      setDragIdx(null);
+                      setDragOverInfo(null);
+                    }}
+                    className={`thumb-card ${isActive ? "active" : ""} ${
+                      dragIdx === idx ? "dragging" : ""
+                    } ${isOverTop ? "drag-over-top" : ""} ${isOverBot ? "drag-over-bottom" : ""}`}
+                    onClick={() => {
+                      if (!isNonLoopLast) {
+                        setActiveTransitionIdx(idx);
+                        setMode("calibrate");
+                      }
+                    }}
+                  >
+                    <div className="thumb-img-wrap">
+                      <img src={thumbUrl(im.path, 240)} alt={im.name} loading="lazy" />
+                      <span className="thumb-idx">{String(idx + 1).padStart(2, "0")}</span>
                     </div>
-                    <div className={`thumb-status ${done ? "done" : ""}`}>
-                      {isNonLoopLast ? (
-                        <span>终点图（不闭环）</span>
-                      ) : (
+                    <div className="thumb-meta">
+                      <div className="thumb-name" title={im.name}>
+                        {im.name}
+                      </div>
+                      <div className={`thumb-status ${done ? "done" : ""}`}>
+                        {isNonLoopLast ? (
+                          <span>终点图</span>
+                        ) : (
+                          <>
+                            {done ? <CheckCircle2 size={11} /> : <Circle size={11} />}
+                            <span>嵌进 #{String(nextNum).padStart(2, "0")}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="thumb-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        className="ghost"
+                        disabled={idx === 0}
+                        onClick={() => reorderImages(idx, 0)}
+                        title="一键置顶"
+                      >
+                        <ArrowUpToLine size={11} />
+                      </button>
+                      {!isSimple && (
                         <>
-                          {done ? <CheckCircle2 size={11} /> : <Circle size={11} />}
-                          <span>
-                            嵌进 #{String(nextNum).padStart(2, "0")}
-                          </span>
+                          <button
+                            className="ghost"
+                            disabled={idx === 0}
+                            onClick={() => reorderImages(idx, idx - 1)}
+                            title="上移一位"
+                          >
+                            <ArrowUp size={11} />
+                          </button>
+                          <button
+                            className="ghost"
+                            disabled={idx === images.length - 1}
+                            onClick={() => reorderImages(idx, images.length - 1)}
+                            title="一键置底"
+                          >
+                            <ArrowDownToLine size={11} />
+                          </button>
+                          <button
+                            className="ghost"
+                            disabled={idx === images.length - 1}
+                            onClick={() => reorderImages(idx, idx + 1)}
+                            title="下移一位"
+                          >
+                            <ArrowDown size={11} />
+                          </button>
                         </>
                       )}
+                      <button
+                        className="ghost"
+                        disabled={images.length <= 2}
+                        onClick={() => removeImage(idx)}
+                        title="移除此图"
+                      >
+                        <Trash2 size={11} />
+                      </button>
                     </div>
                   </div>
-                  <div className="thumb-actions" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      className="ghost"
-                      disabled={idx === 0}
-                      onClick={() => moveImage(idx, -1)}
-                      title="上移"
-                    >
-                      <ArrowUp size={11} />
-                    </button>
-                    <button
-                      className="ghost"
-                      disabled={idx === images.length - 1}
-                      onClick={() => moveImage(idx, 1)}
-                      title="下移"
-                    >
-                      <ArrowDown size={11} />
-                    </button>
-                    <button
-                      className="ghost"
-                      disabled={images.length <= 2}
-                      onClick={() => removeImage(idx)}
-                      title="移除此图"
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </aside>
+                );
+              })}
+            </div>
+          </aside>
+        )}
 
         {/* 中央画布 / 实时预览 */}
         {images.length < 2 ? (
@@ -561,15 +753,13 @@ export default function App() {
               <div className="empty-state">
                 <Film size={44} color="#f59e0b" />
                 <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text)" }}>
-                  导入照片文件夹，开始无限画中画标定
+                  拖入照片，开始制作无限画中画
                 </div>
                 <div className="hint-text">
-                  点击左上角「选择文件夹」或直接粘贴 NAS/本地路径导入图片。
-                  <br />
-                  系统会自动记住你的每一次标定坐标，无需打开 Photoshop。
+                  可以直接把多张照片拖进弹窗（系统自动帮你建文件夹），也可以扫描本地/NAS 文件夹。
                 </div>
-                <button className="primary" onClick={handleBrowseFolder}>
-                  <FolderOpen size={14} /> 选择图片文件夹
+                <button className="primary" onClick={() => setUploadModalMode("images")}>
+                  <ImagePlus size={14} /> 导入图片素材
                 </button>
               </div>
             </div>
@@ -582,7 +772,14 @@ export default function App() {
             fgIndex={fgIndex}
             targetRatio={targetRatio}
             box={currentBox}
-            onChangeBox={updateCurrentBox}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+            canUndo={historyPast.length > 0}
+            canRedo={historyFuture.length > 0}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onChangeBoxLive={handleChangeBoxLive}
+            onCommitBox={handleCommitBox}
             onConfirmNext={handleConfirmNext}
             onPrev={handlePrev}
           />
@@ -600,248 +797,286 @@ export default function App() {
           />
         )}
 
-        {/* 右栏：精细坐标、节奏/BGM 与 2K/4K 渲染导出 */}
-        <aside className="inspector">
-          {/* 当前小图数值微调 */}
-          <div className="section-card">
-            <div className="section-title">
-              <span>当前标定框数值</span>
-              <span style={{ color: "var(--accent)", fontSize: 11 }}>
-                {images.length >= 2
-                  ? `#${String(fgIndex + 1).padStart(2, "0")} → #${String(bgIndex + 1).padStart(2, "0")}`
-                  : "-"}
-              </span>
-            </div>
-            <div className="grid-3">
-              <div className="mini-field">
-                <span>X 位置 (%)</span>
-                <input
-                  type="number"
-                  step="0.2"
-                  value={Number((currentBox.x * 100).toFixed(2))}
-                  onChange={(e) =>
-                    updateCurrentBox({ ...currentBox, x: Number(e.target.value) / 100 })
-                  }
-                />
-              </div>
-              <div className="mini-field">
-                <span>Y 位置 (%)</span>
-                <input
-                  type="number"
-                  step="0.2"
-                  value={Number((currentBox.y * 100).toFixed(2))}
-                  onChange={(e) =>
-                    updateCurrentBox({ ...currentBox, y: Number(e.target.value) / 100 })
-                  }
-                />
-              </div>
-              <div className="mini-field">
-                <span>大小 (%)</span>
-                <input
-                  type="number"
-                  step="0.5"
-                  value={Number((currentBox.scale * 100).toFixed(2))}
-                  onChange={(e) =>
-                    updateCurrentBox({ ...currentBox, scale: Number(e.target.value) / 100 })
-                  }
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* 抽帧节奏与闭环 */}
-          <div className="section-card">
-            <div className="section-title">
-              <span>抽帧定格与闭环</span>
-            </div>
-
-            <div className="field-row">
-              <label>首尾无限闭环</label>
-              <input
-                type="checkbox"
-                checked={loop}
-                onChange={(e) => setLoop(e.target.checked)}
-              />
-            </div>
-
-            <div className="field-row">
-              <label>抽帧档位</label>
-              <select
-                value={holdFrames}
-                onChange={(e) => setHoldFrames(Number(e.target.value))}
-              >
-                <option value={3}>一拍三 (10 fps · 轻快)</option>
-                <option value={4}>一拍四 (7.5 fps · 推荐)</option>
-                <option value={5}>一拍五 (6 fps · 极狠定格)</option>
-              </select>
-            </div>
-
-            <div className="field-row">
-              <label>满屏停留拍数</label>
-              <select
-                value={stillBeats}
-                onChange={(e) => setStillBeats(Number(e.target.value))}
-              >
-                <option value={1}>1 拍</option>
-                <option value={2}>2 拍 (默认)</option>
-                <option value={3}>3 拍</option>
-              </select>
-            </div>
-          </div>
-
-          {/* BGM 与单张切换时间点 */}
-          <div className="section-card">
-            <div className="section-title">
-              <span>BGM 与卡点时间</span>
-              <button className="ghost" onClick={handleBrowseAudio}>
-                <Music size={12} /> 选音频/视频
-              </button>
-            </div>
-
-            {audioPath && (
-              <div className="hint-text" style={{ wordBreak: "break-all" }}>
-                已载入：{audioPath.split(/[\\/]/).pop()} ({audioDuration.toFixed(2)}s)
-              </div>
-            )}
-
-            <div className="field-row">
-              <label>时间分配方式</label>
-              <select
-                value={timingMode}
-                onChange={(e) => {
-                  const v = e.target.value as "uniform" | "bgm_fit" | "custom";
-                  if (v === "custom" && customBeats.length < transitionsCount + 1) {
-                    setCustomBeats([...beatTimes]);
-                    setCustomEndTime(endTime);
-                  }
-                  setTimingMode(v);
-                }}
-              >
-                <option value="uniform">每张固定秒数</option>
-                <option value="bgm_fit" disabled={!audioPath}>
-                  自动均分 BGM 时长
-                </option>
-                <option value="custom">手动微调每张时间点</option>
-              </select>
-            </div>
-
-            {timingMode === "uniform" && (
-              <div className="field-row">
-                <label>每张时长 (秒)</label>
-                <input
-                  type="number"
-                  step="0.05"
-                  min="0.3"
-                  max="5"
-                  value={uniformSecPerShot}
-                  onChange={(e) => setUniformSecPerShot(Math.max(0.3, Number(e.target.value)))}
-                  style={{ width: 80 }}
-                />
-              </div>
-            )}
-
-            {timingMode === "custom" && (
-              <div className="beats-list">
-                {beatTimes.map((t, idx) => (
-                  <div className="beat-row" key={idx}>
-                    <span style={{ color: "var(--muted)" }}>
-                      {idx === transitionsCount
-                        ? "闭环落点"
-                        : `第 ${String(idx + 1).padStart(2, "0")} 张起点`}
-                    </span>
+        {/* 右栏：参数与渲染（根据简单版 / 详细版自动精简） */}
+        {!isFullscreen && (
+          <aside className="inspector">
+            {!isSimple && (
+              <div className="section-card">
+                <div className="section-title">
+                  <span>小图精确数值</span>
+                  <span style={{ color: "var(--accent)", fontSize: 11 }}>
+                    {images.length >= 2
+                      ? `小图#${String(fgIndex + 1).padStart(2, "0")} → 大图#${String(
+                          bgIndex + 1
+                        ).padStart(2, "0")}`
+                      : "-"}
+                  </span>
+                </div>
+                <div className="grid-3">
+                  <div className="mini-field">
+                    <span>X 位置 (%)</span>
                     <input
                       type="number"
-                      step="0.05"
-                      value={t}
-                      onChange={(e) => {
-                        const val = Math.max(0, Number(e.target.value));
-                        const next = [...beatTimes];
-                        next[idx] = val;
-                        setCustomBeats(next);
-                      }}
+                      step="0.2"
+                      value={Number((currentBox.x * 100).toFixed(2))}
+                      onChange={(e) =>
+                        handleCommitBox({ ...currentBox, x: Number(e.target.value) / 100 })
+                      }
                     />
                   </div>
-                ))}
-                <div className="beat-row">
-                  <span style={{ color: "var(--accent)" }}>总结束时间(s)</span>
-                  <input
-                    type="number"
-                    step="0.05"
-                    value={endTime}
-                    onChange={(e) => setCustomEndTime(Math.max(0.5, Number(e.target.value)))}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 2K/4K 渲染导出 */}
-          <div className="section-card">
-            <div className="section-title">
-              <span>高清视频渲染导出</span>
-              <span style={{ fontSize: 11, color: "var(--muted)" }}>
-                {outDims.width}×{outDims.height}
-              </span>
-            </div>
-
-            <div className="field-row">
-              <label>输出分辨率</label>
-              <select
-                value={outputWidth}
-                onChange={(e) => setOutputWidth(Number(e.target.value))}
-              >
-                <option value={1920}>1080P (宽 1920)</option>
-                <option value={2560}>2K 超清 (宽 2560 · 推荐)</option>
-                <option value={3840}>4K 极清 (宽 3840)</option>
-              </select>
-            </div>
-
-            <div className="field-row">
-              <label>文件名</label>
-              <input
-                type="text"
-                value={outputFilename}
-                onChange={(e) => setOutputFilename(e.target.value)}
-                style={{ width: 155 }}
-              />
-            </div>
-
-            <button
-              className="primary"
-              style={{ width: "100%", justifyContent: "center", padding: "8px 12px" }}
-              disabled={images.length < 2 || renderJob?.status === "running"}
-              onClick={handleStartRender}
-            >
-              <Film size={14} />
-              {renderJob?.status === "running"
-                ? `渲染中 ${renderJob.progress}%...`
-                : "开始本地高清渲染"}
-            </button>
-
-            {renderJob && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <div className="progress-bar">
-                  <div className="progress-fill" style={{ width: `${renderJob.progress}%` }} />
-                </div>
-                <div className="hint-text">{renderJob.message}</div>
-                {renderJob.status === "done" && renderJob.result && (
-                  <div
-                    style={{
-                      fontSize: 11,
-                      color: "var(--success)",
-                      wordBreak: "break-all",
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    已保存至：{renderJob.result.output_path}（{renderJob.result.duration}s ·{" "}
-                    {(renderJob.result.size_bytes / 1024 / 1024).toFixed(1)} MB）
+                  <div className="mini-field">
+                    <span>Y 位置 (%)</span>
+                    <input
+                      type="number"
+                      step="0.2"
+                      value={Number((currentBox.y * 100).toFixed(2))}
+                      onChange={(e) =>
+                        handleCommitBox({ ...currentBox, y: Number(e.target.value) / 100 })
+                      }
+                    />
                   </div>
-                )}
+                  <div className="mini-field">
+                    <span>大小 (%)</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={Number((currentBox.scale * 100).toFixed(2))}
+                      onChange={(e) =>
+                        handleCommitBox({ ...currentBox, scale: Number(e.target.value) / 100 })
+                      }
+                    />
+                  </div>
+                </div>
               </div>
             )}
-          </div>
-        </aside>
+
+            <div className="section-card">
+              <div className="section-title">
+                <span>抽帧与闭环</span>
+              </div>
+              <div className="field-row">
+                <label>首尾无限闭环</label>
+                <input
+                  type="checkbox"
+                  checked={loop}
+                  onChange={(e) => setLoop(e.target.checked)}
+                />
+              </div>
+              <div className="field-row">
+                <label>抽帧节奏</label>
+                <select
+                  value={holdFrames}
+                  onChange={(e) => setHoldFrames(Number(e.target.value))}
+                >
+                  <option value={3}>一拍三 (10 fps)</option>
+                  <option value={4}>一拍四 (7.5 fps · 推荐)</option>
+                  <option value={5}>一拍五 (6 fps · 极狠)</option>
+                </select>
+              </div>
+              {!isSimple && (
+                <div className="field-row">
+                  <label>满屏停留拍数</label>
+                  <select
+                    value={stillBeats}
+                    onChange={(e) => setStillBeats(Number(e.target.value))}
+                  >
+                    <option value={1}>1 拍</option>
+                    <option value={2}>2 拍 (默认)</option>
+                    <option value={3}>3 拍</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="section-card">
+              <div className="section-title">
+                <span>背景音乐 (BGM)</span>
+                <button className="ghost" onClick={() => setUploadModalMode("audio")}>
+                  <Music size={12} /> 选音频 / 视频
+                </button>
+              </div>
+
+              {audioPath ? (
+                <div className="hint-text" style={{ wordBreak: "break-all" }}>
+                  已载入：{audioName || audioPath.split(/[\\/]/).pop()} ({audioDuration.toFixed(2)}s)
+                </div>
+              ) : (
+                <div className="hint-text">可选：拖入 MP3 或 MP4 自动提取音轨</div>
+              )}
+
+              {!isSimple && (
+                <>
+                  <div className="field-row">
+                    <label>时间分配方式</label>
+                    <select
+                      value={timingMode}
+                      onChange={(e) => {
+                        const v = e.target.value as "uniform" | "bgm_fit" | "custom";
+                        if (v === "custom" && customBeats.length < transitionsCount + 1) {
+                          setCustomBeats([...beatTimes]);
+                          setCustomEndTime(endTime);
+                        }
+                        setTimingMode(v);
+                      }}
+                    >
+                      <option value="uniform">每张固定秒数</option>
+                      <option value="bgm_fit" disabled={!audioPath}>
+                        自动均分 BGM 时长
+                      </option>
+                      <option value="custom">手动微调每张时间点</option>
+                    </select>
+                  </div>
+
+                  {timingMode === "uniform" && (
+                    <div className="field-row">
+                      <label>每张时长 (秒)</label>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0.3"
+                        max="5"
+                        value={uniformSecPerShot}
+                        onChange={(e) =>
+                          setUniformSecPerShot(Math.max(0.3, Number(e.target.value)))
+                        }
+                        style={{ width: 80 }}
+                      />
+                    </div>
+                  )}
+
+                  {timingMode === "custom" && (
+                    <div className="beats-list">
+                      {beatTimes.map((t, idx) => (
+                        <div className="beat-row" key={idx}>
+                          <span style={{ color: "var(--muted)" }}>
+                            {idx === transitionsCount
+                              ? "闭环落点"
+                              : `第 ${String(idx + 1).padStart(2, "0")} 张`}
+                          </span>
+                          <input
+                            type="number"
+                            step="0.05"
+                            value={t}
+                            onChange={(e) => {
+                              const val = Math.max(0, Number(e.target.value));
+                              const next = [...beatTimes];
+                              next[idx] = val;
+                              setCustomBeats(next);
+                            }}
+                          />
+                        </div>
+                      ))}
+                      <div className="beat-row">
+                        <span style={{ color: "var(--accent)" }}>总结束(s)</span>
+                        <input
+                          type="number"
+                          step="0.05"
+                          value={endTime}
+                          onChange={(e) => setCustomEndTime(Math.max(0.5, Number(e.target.value)))}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="section-card">
+              <div className="section-title">
+                <span>导出成片</span>
+                <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                  {outDims.width}×{outDims.height}
+                </span>
+              </div>
+
+              {!isSimple && (
+                <>
+                  <div className="field-row">
+                    <label>分辨率</label>
+                    <select
+                      value={outputWidth}
+                      onChange={(e) => setOutputWidth(Number(e.target.value))}
+                    >
+                      <option value={1920}>1080P (宽 1920)</option>
+                      <option value={2560}>2K 超清 (宽 2560 · 推荐)</option>
+                      <option value={3840}>4K 极清 (宽 3840)</option>
+                    </select>
+                  </div>
+                  <div className="field-row">
+                    <label>文件名</label>
+                    <input
+                      type="text"
+                      value={outputFilename}
+                      onChange={(e) => setOutputFilename(e.target.value)}
+                      style={{ width: 150 }}
+                    />
+                  </div>
+                </>
+              )}
+
+              <button
+                className="primary"
+                style={{ width: "100%", justifyContent: "center", padding: "9px 12px" }}
+                disabled={images.length < 2 || renderJob?.status === "running"}
+                onClick={handleStartRender}
+              >
+                <Film size={14} />
+                {renderJob?.status === "running"
+                  ? `渲染中 ${renderJob.progress}%...`
+                  : isSimple
+                  ? "一键生成高清视频"
+                  : "开始本地高清渲染"}
+              </button>
+
+              {renderJob && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div className="progress-bar">
+                    <div className="progress-fill" style={{ width: `${renderJob.progress}%` }} />
+                  </div>
+                  <div className="hint-text">{renderJob.message}</div>
+                  {renderJob.status === "done" && renderJob.result && (
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        style={{ flex: 1, justifyContent: "center" }}
+                        onClick={() => setShowRenderModal(true)}
+                      >
+                        <Play size={12} /> 观看 / 下载
+                      </button>
+                      <button
+                        onClick={() =>
+                          openFolderInExplorer(renderJob.result!.output_path).catch(() => {})
+                        }
+                        title="在系统资源管理器中打开所在文件夹"
+                      >
+                        <FolderOpen size={12} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
       </div>
+
+      {/* 拖拽上传弹窗（图片 / BGM 通用） */}
+      {uploadModalMode && (
+        <UploadModal
+          mode={uploadModalMode}
+          hasExistingFolder={Boolean(folderPath && images.length > 0)}
+          defaultFolderInput={folderPath}
+          onClose={() => setUploadModalMode(null)}
+          onUploadImages={handleUploadImages}
+          onUploadAudio={handleUploadAudio}
+          onBrowseFolder={handleBrowseFolder}
+          onScanFolderPath={handleScanFolderPath}
+        />
+      )}
+
+      {/* 渲染完成：播放、全屏观看、下载与打开文件夹弹窗 */}
+      {showRenderModal && renderJob && renderJob.status === "done" && (
+        <RenderResultModal job={renderJob} onClose={() => setShowRenderModal(false)} />
+      )}
     </div>
   );
 }

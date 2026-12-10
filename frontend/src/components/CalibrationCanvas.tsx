@@ -6,7 +6,13 @@ import {
   ChevronRight,
   Crosshair,
   Grid,
+  Maximize2,
+  Minimize2,
+  Redo2,
   RotateCcw,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { thumbUrl, type ScannedImage } from "../api";
 
@@ -17,7 +23,16 @@ interface CalibrationCanvasProps {
   fgIndex: number;
   targetRatio: number;
   box: PipBox;
-  onChangeBox: (next: PipBox) => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** 拖动/连续微调实时更新（不刷爆历史栈） */
+  onChangeBoxLive: (next: PipBox) => void;
+  /** 拖动结束或一次性动作提交历史快照 */
+  onCommitBox: (next: PipBox) => void;
   onConfirmNext: () => void;
   onPrev: () => void;
 }
@@ -30,6 +45,13 @@ type DragMode =
       startClientX: number;
       startClientY: number;
       startBox: PipBox;
+    }
+  | {
+      type: "pan";
+      startClientX: number;
+      startClientY: number;
+      startPanX: number;
+      startPanY: number;
     };
 
 export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
@@ -39,25 +61,53 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
   fgIndex,
   targetRatio,
   box,
-  onChangeBox,
+  isFullscreen,
+  onToggleFullscreen,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  onChangeBoxLive,
+  onCommitBox,
   onConfirmNext,
   onPrev,
 }) => {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const frameRef = useRef<HTMLDivElement>(null);
   const [frameSize, setFrameSize] = useState({ width: 800, height: 370 });
-  const [opacity, setOpacity] = useState(0.92);
+  const [opacity, setOpacity] = useState(1.0);
   const [showGrid, setShowGrid] = useState(false);
-  const dragRef = useRef<DragMode | null>(null);
 
-  // 根据视口与目标画幅比例动态计算最大居中展示尺寸
+  // V2：点击大图空白处隐藏小图边框，再次点击小图恢复
+  const [pipSelected, setPipSelected] = useState(true);
+
+  // V2：画布视口放大 (1x ~ 6x) 与平移（空格+拖拽 / 放大后拖空白处）
+  const [viewZoom, setViewZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [spacePressed, setSpacePressed] = useState(false);
+
+  const dragRef = useRef<DragMode | null>(null);
+  const lastLiveBoxRef = useRef<PipBox>(box);
+
+  // 切换图片时恢复默认选中与 100% 视口
+  useEffect(() => {
+    setPipSelected(true);
+    setViewZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [bgImage.path, fgImage.path]);
+
+  useEffect(() => {
+    lastLiveBoxRef.current = box;
+  }, [box]);
+
+  // 监听视口尺寸，计算基准大图尺寸
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
 
     const recalc = () => {
-      const availW = Math.max(240, el.clientWidth - 44);
-      const availH = Math.max(180, el.clientHeight - 44);
+      const pad = isFullscreen ? 24 : 40;
+      const availW = Math.max(260, el.clientWidth - pad);
+      const availH = Math.max(180, el.clientHeight - pad);
       let w = availW;
       let h = w / targetRatio;
       if (h > availH) {
@@ -71,128 +121,221 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
     const ro = new ResizeObserver(recalc);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [targetRatio]);
+  }, [targetRatio, isFullscreen]);
 
-  // 键盘微调：方向键 1px 级微调，Shift+方向键快调，+/- 缩放，Enter 确认下一张
+  // 空格键进入画布抓手平移模式
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
 
-      const step = e.shiftKey ? 0.008 : 0.0012;
+      if (e.code === "Space") {
+        e.preventDefault();
+        setSpacePressed(true);
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (isFullscreen) {
+          onToggleFullscreen();
+        } else {
+          setPipSelected(false);
+        }
+        return;
+      }
+
+      // 撤销/重做快捷键由全局 App 处理，这里只处理小图微调
+      if (e.ctrlKey || e.metaKey) return;
+
+      const step = e.shiftKey ? 0.008 : 0.001;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
-        onChangeBox(clampPipBox({ ...box, x: box.x - step }));
+        setPipSelected(true);
+        onCommitBox(clampPipBox({ ...box, x: box.x - step }));
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        onChangeBox(clampPipBox({ ...box, x: box.x + step }));
+        setPipSelected(true);
+        onCommitBox(clampPipBox({ ...box, x: box.x + step }));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        onChangeBox(clampPipBox({ ...box, y: box.y - step }));
+        setPipSelected(true);
+        onCommitBox(clampPipBox({ ...box, y: box.y - step }));
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        onChangeBox(clampPipBox({ ...box, y: box.y + step }));
+        setPipSelected(true);
+        onCommitBox(clampPipBox({ ...box, y: box.y + step }));
       } else if (e.key === "=" || e.key === "+") {
         e.preventDefault();
-        scaleAroundCenter(box, box.scale + 0.01);
+        scalePipAroundCenter(box, box.scale + 0.01, true);
       } else if (e.key === "-") {
         e.preventDefault();
-        scaleAroundCenter(box, box.scale - 0.01);
+        scalePipAroundCenter(box, box.scale - 0.01, true);
       } else if (e.key === "Enter") {
         e.preventDefault();
         onConfirmNext();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [box, onChangeBox, onConfirmNext]);
 
-  const scaleAroundCenter = (cur: PipBox, nextScaleRaw: number) => {
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpacePressed(false);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [box, isFullscreen, onCommitBox, onConfirmNext, onToggleFullscreen]);
+
+  const scalePipAroundCenter = (cur: PipBox, nextScaleRaw: number, commit: boolean) => {
     const nextScale = Math.max(0.015, Math.min(0.92, nextScaleRaw));
     const cx = cur.x + cur.scale / 2;
     const cy = cur.y + cur.scale / 2;
-    onChangeBox(
-      clampPipBox({
-        x: cx - nextScale / 2,
-        y: cy - nextScale / 2,
-        scale: nextScale,
-      })
-    );
+    const next = clampPipBox({
+      x: cx - nextScale / 2,
+      y: cy - nextScale / 2,
+      scale: nextScale,
+    });
+    if (commit) onCommitBox(next);
+    else onChangeBoxLive(next);
+  };
+
+  const setZoomSafe = (nextZoom: number) => {
+    const z = Math.max(1, Math.min(6, Number(nextZoom.toFixed(2))));
+    setViewZoom(z);
+    if (z <= 1.01) setPan({ x: 0, y: 0 });
+  };
+
+  const handleViewportPointerDown = (e: React.PointerEvent) => {
+    // 空格键抓手 或 中键拖拽，平移画布
+    if (spacePressed || e.button === 1) {
+      e.preventDefault();
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      dragRef.current = {
+        type: "pan",
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startPanX: pan.x,
+        startPanY: pan.y,
+      };
+      return;
+    }
+
+    // 点击大图空白处：隐藏小图边框，若已放大则同时支持拖拽大图平移
+    setPipSelected(false);
+    if (viewZoom > 1.01) {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      dragRef.current = {
+        type: "pan",
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startPanX: pan.x,
+        startPanY: pan.y,
+      };
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
     const drag = dragRef.current;
     if (!drag || frameSize.width <= 0) return;
 
-    const dxNorm = (e.clientX - drag.startClientX) / frameSize.width;
-    const dyNorm = (e.clientY - drag.startClientY) / frameSize.height;
-
-    if (drag.type === "move") {
-      onChangeBox(
-        clampPipBox({
-          ...drag.startBox,
-          x: drag.startBox.x + dxNorm,
-          y: drag.startBox.y + dyNorm,
-        })
-      );
+    if (drag.type === "pan") {
+      setPan({
+        x: drag.startPanX + (e.clientX - drag.startClientX),
+        y: drag.startPanY + (e.clientY - drag.startClientY),
+      });
       return;
     }
 
-    // 四角等比缩放：锚定对角，按拖拽最大分量确定新 scale
-    const sb = drag.startBox;
-    let nextScale = sb.scale;
-    if (drag.corner === "se") {
-      nextScale = sb.scale + (Math.abs(dxNorm) > Math.abs(dyNorm) ? dxNorm : dyNorm);
-      onChangeBox(clampPipBox({ x: sb.x, y: sb.y, scale: nextScale }));
-    } else if (drag.corner === "nw") {
-      const delta = Math.abs(dxNorm) > Math.abs(dyNorm) ? -dxNorm : -dyNorm;
-      nextScale = Math.max(0.015, Math.min(0.92, sb.scale + delta));
-      const right = sb.x + sb.scale;
-      const bottom = sb.y + sb.scale;
-      onChangeBox(
-        clampPipBox({
-          x: right - nextScale,
-          y: bottom - nextScale,
+    // 注意：放大 viewZoom 倍后，屏幕移动距离需除以 (frameSize * viewZoom) 才是归一化比例！
+    const effW = frameSize.width * viewZoom;
+    const effH = frameSize.height * viewZoom;
+    const dxNorm = (e.clientX - drag.startClientX) / effW;
+    const dyNorm = (e.clientY - drag.startClientY) / effH;
+
+    let next: PipBox = drag.startBox;
+    if (drag.type === "move") {
+      next = clampPipBox({
+        ...drag.startBox,
+        x: drag.startBox.x + dxNorm,
+        y: drag.startBox.y + dyNorm,
+      });
+    } else {
+      const sb = drag.startBox;
+      let nextScale = sb.scale;
+      if (drag.corner === "se") {
+        nextScale = sb.scale + (Math.abs(dxNorm) > Math.abs(dyNorm) ? dxNorm : dyNorm);
+        next = clampPipBox({ x: sb.x, y: sb.y, scale: nextScale });
+      } else if (drag.corner === "nw") {
+        const delta = Math.abs(dxNorm) > Math.abs(dyNorm) ? -dxNorm : -dyNorm;
+        nextScale = Math.max(0.015, Math.min(0.92, sb.scale + delta));
+        next = clampPipBox({
+          x: sb.x + sb.scale - nextScale,
+          y: sb.y + sb.scale - nextScale,
           scale: nextScale,
-        })
-      );
-    } else if (drag.corner === "ne") {
-      const delta = Math.abs(dxNorm) > Math.abs(dyNorm) ? dxNorm : -dyNorm;
-      nextScale = Math.max(0.015, Math.min(0.92, sb.scale + delta));
-      const bottom = sb.y + sb.scale;
-      onChangeBox(
-        clampPipBox({
+        });
+      } else if (drag.corner === "ne") {
+        const delta = Math.abs(dxNorm) > Math.abs(dyNorm) ? dxNorm : -dyNorm;
+        nextScale = Math.max(0.015, Math.min(0.92, sb.scale + delta));
+        next = clampPipBox({
           x: sb.x,
-          y: bottom - nextScale,
+          y: sb.y + sb.scale - nextScale,
           scale: nextScale,
-        })
-      );
-    } else if (drag.corner === "sw") {
-      const delta = Math.abs(dxNorm) > Math.abs(dyNorm) ? -dxNorm : dyNorm;
-      nextScale = Math.max(0.015, Math.min(0.92, sb.scale + delta));
-      const right = sb.x + sb.scale;
-      onChangeBox(
-        clampPipBox({
-          x: right - nextScale,
+        });
+      } else if (drag.corner === "sw") {
+        const delta = Math.abs(dxNorm) > Math.abs(dyNorm) ? -dxNorm : dyNorm;
+        nextScale = Math.max(0.015, Math.min(0.92, sb.scale + delta));
+        next = clampPipBox({
+          x: sb.x + sb.scale - nextScale,
           y: sb.y,
           scale: nextScale,
-        })
-      );
+        });
+      }
     }
+
+    lastLiveBoxRef.current = next;
+    onChangeBoxLive(next);
   };
 
   const handlePointerUp = () => {
+    const drag = dragRef.current;
     dragRef.current = null;
+    if (drag && (drag.type === "move" || drag.type === "resize")) {
+      // 仅当实际发生变化时推入撤销历史
+      const cur = lastLiveBoxRef.current;
+      const sb = drag.startBox;
+      if (
+        Math.abs(cur.x - sb.x) > 1e-5 ||
+        Math.abs(cur.y - sb.y) > 1e-5 ||
+        Math.abs(cur.scale - sb.scale) > 1e-5
+      ) {
+        onCommitBox(cur);
+      }
+    }
   };
 
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.04 : 0.96;
-    scaleAroundCenter(box, box.scale * factor);
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl + 滚轮：放大/缩小整个大图画布视角
+      const factor = e.deltaY < 0 ? 1.18 : 0.85;
+      setZoomSafe(viewZoom * factor);
+    } else if (pipSelected) {
+      // 普通滚轮（小图选中时）：缩放小图大小
+      const factor = e.deltaY < 0 ? 1.04 : 0.96;
+      scalePipAroundCenter(box, box.scale * factor, true);
+    } else {
+      // 小图未选中时滚轮直接放大/缩小大图视角
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      setZoomSafe(viewZoom * factor);
+    }
   };
 
   const startMove = (e: React.PointerEvent) => {
+    if (spacePressed || e.button === 1) return;
     e.stopPropagation();
+    setPipSelected(true);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = {
       type: "move",
@@ -203,7 +346,9 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
   };
 
   const startResize = (corner: "nw" | "ne" | "sw" | "se") => (e: React.PointerEvent) => {
+    if (spacePressed || e.button === 1) return;
     e.stopPropagation();
+    setPipSelected(true);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = {
       type: "resize",
@@ -214,52 +359,99 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
     };
   };
 
+  // 小图渲染像素宽，用于自动把极小小图的手柄调纤细，避免遮挡画面
+  const pipScreenW = frameSize.width * box.scale * viewZoom;
+  const isTinyPip = pipScreenW < 56;
+  const handleScale = 1 / viewZoom;
+
   return (
     <div className="stage-center">
       <div
         className="stage-viewport"
         ref={viewportRef}
+        style={{ cursor: spacePressed ? "grab" : viewZoom > 1 ? "move" : "default" }}
+        onPointerDown={handleViewportPointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onWheel={handleWheel}
       >
         <div
-          ref={frameRef}
           className="cal-frame"
-          style={{ width: frameSize.width, height: frameSize.height }}
+          style={{
+            width: frameSize.width,
+            height: frameSize.height,
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${viewZoom})`,
+            transformOrigin: "center center",
+          }}
         >
           <img
             className="cal-bg-img"
-            src={thumbUrl(bgImage.path, 1600)}
+            src={thumbUrl(bgImage.path, viewZoom > 1.5 ? 2560 : 1600)}
             alt={bgImage.name}
             draggable={false}
           />
           {showGrid && <div className="cal-grid-overlay" />}
 
           <div
-            className="cal-pip-box"
+            className={`cal-pip-box ${pipSelected ? "selected" : "unselected"} ${
+              isTinyPip ? "tiny" : ""
+            }`}
             style={{
               left: `${box.x * 100}%`,
               top: `${box.y * 100}%`,
               width: `${box.scale * 100}%`,
               height: `${box.scale * 100}%`,
+              boxShadow: pipSelected
+                ? `0 0 0 ${1.5 / viewZoom}px var(--accent)`
+                : "none",
             }}
             onPointerDown={startMove}
           >
-            <div className="cal-pip-badge">
-              #{String(fgIndex + 1).padStart(2, "0")} 嵌在 #{String(bgIndex + 1).padStart(2, "0")} ·{" "}
-              {(box.scale * 100).toFixed(1)}%
-            </div>
+            {pipSelected && (
+              <div
+                className="cal-pip-badge"
+                style={{
+                  transform: `scale(${handleScale})`,
+                  transformOrigin: "left bottom",
+                  top: `${-22 * handleScale}px`,
+                }}
+              >
+                小图 #{String(fgIndex + 1).padStart(2, "0")} → 大图 #
+                {String(bgIndex + 1).padStart(2, "0")} · {(box.scale * 100).toFixed(1)}%
+              </div>
+            )}
+
             <img
-              src={thumbUrl(fgImage.path, 960)}
+              src={thumbUrl(fgImage.path, 1280)}
               alt={fgImage.name}
               style={{ opacity }}
               draggable={false}
             />
-            <div className="cal-handle nw" onPointerDown={startResize("nw")} />
-            <div className="cal-handle ne" onPointerDown={startResize("ne")} />
-            <div className="cal-handle sw" onPointerDown={startResize("sw")} />
-            <div className="cal-handle se" onPointerDown={startResize("se")} />
+
+            {pipSelected && (
+              <>
+                <div
+                  className="cal-handle nw"
+                  style={{ transform: `scale(${handleScale})` }}
+                  onPointerDown={startResize("nw")}
+                />
+                <div
+                  className="cal-handle ne"
+                  style={{ transform: `scale(${handleScale})` }}
+                  onPointerDown={startResize("ne")}
+                />
+                <div
+                  className="cal-handle sw"
+                  style={{ transform: `scale(${handleScale})` }}
+                  onPointerDown={startResize("sw")}
+                />
+                <div
+                  className="cal-handle se"
+                  style={{ transform: `scale(${handleScale})` }}
+                  onPointerDown={startResize("se")}
+                />
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -268,6 +460,61 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
         <button onClick={onPrev}>
           <ChevronLeft size={14} /> 上一张
         </button>
+
+        {/* 撤销 / 重做按钮（对应 Ctrl+Z / Ctrl+Shift+Z） */}
+        <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+          <button
+            className="icon-btn"
+            disabled={!canUndo}
+            onClick={onUndo}
+            title="撤销上一步 (Ctrl+Z)"
+          >
+            <Undo2 size={14} />
+          </button>
+          <button
+            className="icon-btn"
+            disabled={!canRedo}
+            onClick={onRedo}
+            title="重做下一步 (Ctrl+Shift+Z)"
+          >
+            <Redo2 size={14} />
+          </button>
+        </div>
+
+        {/* 画布放大/缩小 & 全屏标定 */}
+        <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+          <button
+            className="icon-btn"
+            onClick={() => setZoomSafe(viewZoom / 1.25)}
+            disabled={viewZoom <= 1}
+            title="缩小画布视图"
+          >
+            <ZoomOut size={14} />
+          </button>
+          <button
+            className="ghost"
+            onClick={() => setZoomSafe(1)}
+            style={{ minWidth: 44, justifyContent: "center", fontSize: 11 }}
+            title="点击恢复 100% 适配视角（Ctrl+滚轮可缩放画布，空格+拖拽可平移）"
+          >
+            {Math.round(viewZoom * 100)}%
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => setZoomSafe(viewZoom * 1.25)}
+            disabled={viewZoom >= 6}
+            title="放大画布视图精细对齐"
+          >
+            <ZoomIn size={14} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={onToggleFullscreen}
+            title={isFullscreen ? "退出全屏标定 (Esc)" : "全屏画布精细标定"}
+          >
+            {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
+        </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <span style={{ color: "var(--muted)", fontSize: 12 }}>小图透明度</span>
@@ -278,9 +525,9 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
             step={0.05}
             value={opacity}
             onChange={(e) => setOpacity(Number(e.target.value))}
-            style={{ width: 90 }}
+            style={{ width: 78 }}
           />
-          <span style={{ fontSize: 11, width: 32 }}>{Math.round(opacity * 100)}%</span>
+          <span style={{ fontSize: 11, width: 30 }}>{Math.round(opacity * 100)}%</span>
         </div>
 
         <button onClick={() => setShowGrid((v) => !v)}>
@@ -288,26 +535,30 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
         </button>
 
         <button
-          onClick={() =>
-            onChangeBox(
+          onClick={() => {
+            setPipSelected(true);
+            onCommitBox(
               clampPipBox({
                 x: (1 - box.scale) / 2,
                 y: (1 - box.scale) / 2,
                 scale: box.scale,
               })
-            )
-          }
+            );
+          }}
         >
           <Crosshair size={13} /> 居中
         </button>
 
-        <button onClick={() => onChangeBox({ x: 0.72, y: 0.14, scale: 0.18 })}>
+        <button
+          onClick={() => {
+            setPipSelected(true);
+            onCommitBox({ x: 0.72, y: 0.14, scale: 0.18 });
+          }}
+        >
           <RotateCcw size={13} /> 重置
         </button>
 
-        <span className="hint-text" style={{ marginLeft: 4 }}>
-          滚轮缩放 · 方向键1px微调 · Enter下一张
-        </span>
+        <span className="hint-text">点大图空白隐边框 · Ctrl+滚轮放大 · 方向键微调</span>
 
         <div className="spacer" />
 

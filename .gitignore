@@ -10,6 +10,7 @@ dist/
 *.tsbuildinfo
 backend/.cache/
 backend/renders/
+backend/workspaces/
 
 # OS & Editor
 .DS_Store

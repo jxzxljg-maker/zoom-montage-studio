@@ -32,6 +32,7 @@ export interface ProjectData {
 export interface ScanResponse {
   folder_path: string;
   images: ScannedImage[];
+  added_paths?: string[];
   saved_project: ProjectData | null;
 }
 
@@ -60,6 +61,10 @@ export function audioStreamUrl(path: string): string {
   return `/api/audio/stream?path=${encodeURIComponent(path)}`;
 }
 
+export function renderedVideoUrl(jobId: string, download = false): string {
+  return `/api/render/video/${encodeURIComponent(jobId)}${download ? "?download=1" : ""}`;
+}
+
 export async function browseFolder(): Promise<string> {
   const res = await fetch("/api/browse-folder", { method: "POST" });
   if (!res.ok) throw new Error("打开文件夹选择窗口失败");
@@ -67,9 +72,30 @@ export async function browseFolder(): Promise<string> {
   return data.path || "";
 }
 
-export async function browseAudio(): Promise<{ path: string; duration: number }> {
-  const res = await fetch("/api/browse-audio", { method: "POST" });
-  if (!res.ok) throw new Error("打开音频选择窗口失败");
+export async function uploadImages(files: File[], folderPath = ""): Promise<ScanResponse> {
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f);
+  fd.append("folder_path", folderPath);
+  const res = await fetch("/api/upload-images", { method: "POST", body: fd });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "上传图片失败");
+  }
+  return res.json();
+}
+
+export async function uploadAudio(
+  file: File,
+  folderPath = ""
+): Promise<{ path: string; filename: string; duration: number }> {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("folder_path", folderPath);
+  const res = await fetch("/api/upload-audio", { method: "POST", body: fd });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "上传音视频失败");
+  }
   return res.json();
 }
 
@@ -93,6 +119,15 @@ export async function saveProject(folderPath: string, data: ProjectData): Promis
     body: JSON.stringify({ folder_path: folderPath, data }),
   });
   if (!res.ok) throw new Error("保存工程失败");
+}
+
+export async function openFolderInExplorer(path: string): Promise<void> {
+  const res = await fetch("/api/open-folder", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (!res.ok) throw new Error("打开系统文件夹失败");
 }
 
 export async function startRender(payload: {

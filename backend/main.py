@@ -1,13 +1,15 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import threading
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from PIL import Image
@@ -15,7 +17,7 @@ from pydantic import BaseModel
 
 from renderer import render_montage_video
 
-app = FastAPI(title="Zoom Montage Studio API", version="0.1.0")
+app = FastAPI(title="Zoom Montage Studio API", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,53 +28,40 @@ app.add_middleware(
 )
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
-CACHE_DIR = Path(__file__).parent / ".cache" / "thumbs"
+BASE_DIR = Path(__file__).parent
+CACHE_DIR = BASE_DIR / ".cache" / "thumbs"
+AUDIO_CACHE_DIR = BASE_DIR / ".cache" / "audio"
+WORKSPACES_DIR = BASE_DIR / "workspaces"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
-PROJECT_FILENAME = ".zoom-montage-project.json"
+AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+WORKSPACES_DIR.mkdir(parents=True, exist_ok=True)
 
+PROJECT_FILENAME = ".zoom-montage-project.json"
 RENDER_JOBS: dict[str, dict[str, Any]] = {}
 
 
-def _open_native_dialog(mode: str) -> str:
-    """通过子进程调用 tkinter 原生文件对话框，避免在 FastAPI 异步线程里卡死"""
-    if mode == "folder":
-        code = (
-            "import tkinter as tk; from tkinter import filedialog; "
-            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
-            "p = filedialog.askdirectory(title='选择要标定的图片文件夹'); "
-            "print(p or '')"
+def _open_windows_folder_dialog() -> str:
+    """使用 Windows 原生 PowerShell + WinForms 弹窗，不依赖 tkinter"""
+    ps_script = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
+        "$f.Description = '选择要标定的图片文件夹'; "
+        "$f.ShowNewFolderButton = $true; "
+        "$top = New-Object System.Windows.Forms.Form; "
+        "$top.TopMost = $true; "
+        "$res = $f.ShowDialog($top); "
+        "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
+    )
+    try:
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
         )
-    else:
-        code = (
-            "import tkinter as tk; from tkinter import filedialog; "
-            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
-            "p = filedialog.askopenfilename(title='选择 BGM 音频或参考视频', "
-            "filetypes=[('音视频文件', '*.mp3 *.wav *.m4a *.aac *.flac *.mp4 *.mov *.mkv'), ('所有文件', '*.*')]); "
-            "print(p or '')"
-        )
-    import sys
-    out = subprocess.check_output([sys.executable, "-c", code], text=True, encoding="utf-8", errors="ignore")
-    return out.strip()
-
-
-@app.get("/api/health")
-def health():
-    return {"status": "ok"}
-
-
-@app.post("/api/browse-folder")
-def browse_folder():
-    path = _open_native_dialog("folder")
-    return {"path": path}
-
-
-@app.post("/api/browse-audio")
-def browse_audio():
-    path = _open_native_dialog("audio")
-    if not path:
-        return {"path": "", "duration": 0}
-    duration = _probe_duration(path)
-    return {"path": path, "duration": duration}
+        return out.strip()
+    except Exception:
+        return ""
 
 
 def _probe_duration(file_path: str) -> float:
@@ -91,16 +80,7 @@ def _probe_duration(file_path: str) -> float:
         return 0.0
 
 
-class ScanRequest(BaseModel):
-    folder_path: str
-
-
-@app.post("/api/scan-folder")
-def scan_folder(req: ScanRequest):
-    folder = Path(req.folder_path.strip().strip('"'))
-    if not folder.exists() or not folder.is_dir():
-        raise HTTPException(status_code=400, detail=f"文件夹不存在或无法访问: {folder}")
-
+def _scan_dir_images(folder: Path) -> list[dict[str, Any]]:
     items = []
     for entry in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
         if entry.is_file() and entry.suffix.lower() in IMAGE_EXTS:
@@ -116,7 +96,104 @@ def scan_folder(req: ScanRequest):
                 })
             except Exception:
                 continue
+    return items
 
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "version": "2.0.0"}
+
+
+@app.post("/api/browse-folder")
+def browse_folder():
+    path = _open_windows_folder_dialog()
+    return {"path": path}
+
+
+@app.post("/api/upload-images")
+async def upload_images(
+    files: list[UploadFile] = File(...),
+    folder_path: str = Form(""),
+):
+    """支持直接拖拽/多选上传图片：若未指定目录则自动在 workspaces 下新建项目文件夹"""
+    cleaned = folder_path.strip().strip('"')
+    if cleaned and Path(cleaned).is_dir():
+        target_dir = Path(cleaned)
+    else:
+        stamp = datetime.now().strftime("project_%Y%m%d_%H%M%S")
+        target_dir = WORKSPACES_DIR / stamp
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+    added_paths: list[str] = []
+    for f in files:
+        if not f.filename:
+            continue
+        ext = Path(f.filename).suffix.lower()
+        if ext not in IMAGE_EXTS:
+            continue
+        safe_name = Path(f.filename).name
+        dest = target_dir / safe_name
+        # 避免同名覆盖
+        if dest.exists():
+            stem = dest.stem
+            dest = target_dir / f"{stem}_{uuid.uuid4().hex[:5]}{ext}"
+        with open(dest, "wb") as out_f:
+            shutil.copyfileobj(f.file, out_f)
+        added_paths.append(str(dest))
+
+    if not added_paths:
+        raise HTTPException(status_code=400, detail="未检测到有效的图片文件（支持 JPG/PNG/WEBP）")
+
+    items = _scan_dir_images(target_dir)
+    project_file = target_dir / PROJECT_FILENAME
+    saved_project = None
+    if project_file.is_file():
+        try:
+            saved_project = json.loads(project_file.read_text(encoding="utf-8"))
+        except Exception:
+            saved_project = None
+
+    return {
+        "folder_path": str(target_dir),
+        "images": items,
+        "added_paths": added_paths,
+        "saved_project": saved_project,
+    }
+
+
+@app.post("/api/upload-audio")
+async def upload_audio(
+    file: UploadFile = File(...),
+    folder_path: str = Form(""),
+):
+    """拖拽或文件选择上传 BGM 音频/参考视频，返回路径与精确时长"""
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="未选择有效文件")
+    ext = Path(file.filename).suffix.lower() or ".mp3"
+    safe_stem = Path(file.filename).stem[:40]
+    dest = AUDIO_CACHE_DIR / f"{safe_stem}_{uuid.uuid4().hex[:6]}{ext}"
+    with open(dest, "wb") as out_f:
+        shutil.copyfileobj(file.file, out_f)
+
+    duration = _probe_duration(str(dest))
+    return {
+        "path": str(dest),
+        "filename": Path(file.filename).name,
+        "duration": duration,
+    }
+
+
+class ScanRequest(BaseModel):
+    folder_path: str
+
+
+@app.post("/api/scan-folder")
+def scan_folder(req: ScanRequest):
+    folder = Path(req.folder_path.strip().strip('"'))
+    if not folder.exists() or not folder.is_dir():
+        raise HTTPException(status_code=400, detail=f"文件夹不存在或无法访问: {folder}")
+
+    items = _scan_dir_images(folder)
     if not items:
         raise HTTPException(status_code=400, detail="该文件夹内未找到支持的图片文件（JPG/PNG/WEBP）")
 
@@ -175,6 +252,22 @@ def save_project(req: SaveProjectRequest):
     project_file = folder / PROJECT_FILENAME
     project_file.write_text(json.dumps(req.data, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"saved": True, "path": str(project_file)}
+
+
+class OpenFolderRequest(BaseModel):
+    path: str
+
+
+@app.post("/api/open-folder")
+def open_folder(req: OpenFolderRequest):
+    p = Path(req.path.strip().strip('"'))
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="路径不存在")
+    if p.is_file():
+        subprocess.Popen(["explorer", "/select,", str(p)])
+    else:
+        subprocess.Popen(["explorer", str(p)])
+    return {"opened": True}
 
 
 class RenderRequest(BaseModel):
@@ -250,6 +343,19 @@ def render_status(job_id: str):
     if not job:
         raise HTTPException(status_code=404, detail="渲染任务不存在")
     return job
+
+
+@app.get("/api/render/video/{job_id}")
+def get_rendered_video(job_id: str, download: int = Query(0)):
+    job = RENDER_JOBS.get(job_id)
+    if not job or job.get("status") != "done" or not job.get("result"):
+        raise HTTPException(status_code=404, detail="成片尚未就绪")
+    out_path = Path(job["result"]["output_path"])
+    if not out_path.is_file():
+        raise HTTPException(status_code=404, detail="成片文件不存在")
+    if download:
+        return FileResponse(out_path, media_type="video/mp4", filename=out_path.name)
+    return FileResponse(out_path, media_type="video/mp4")
 
 
 if __name__ == "__main__":
