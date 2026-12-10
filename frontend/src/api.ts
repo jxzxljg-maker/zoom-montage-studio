@@ -1,0 +1,129 @@
+import type { PipBox } from "@zoom-montage/core";
+
+export interface ScannedImage {
+  name: string;
+  path: string;
+  width: number;
+  height: number;
+  ratio: number;
+}
+
+export interface ProjectData {
+  version: number;
+  aspectPresetId: string;
+  customRatioW: number;
+  customRatioH: number;
+  loop: boolean;
+  holdFrames: number;
+  stillBeats: number;
+  timingMode: "uniform" | "bgm_fit" | "custom";
+  uniformSecPerShot: number;
+  beatTimes: number[];
+  endTime: number;
+  audioPath: string;
+  audioDuration: number;
+  outputWidth: number;
+  outputFilename: string;
+  orderPaths: string[];
+  boxesByPath: Record<string, PipBox>;
+  calibratedByPath: Record<string, boolean>;
+}
+
+export interface ScanResponse {
+  folder_path: string;
+  images: ScannedImage[];
+  saved_project: ProjectData | null;
+}
+
+export interface RenderStatusResponse {
+  job_id: string;
+  status: "running" | "done" | "error";
+  progress: number;
+  message: string;
+  result: {
+    output_path: string;
+    width: number;
+    height: number;
+    fps: number;
+    frames: number;
+    duration: number;
+    size_bytes: number;
+  } | null;
+  error: string | null;
+}
+
+export function thumbUrl(path: string, maxW = 1280): string {
+  return `/api/thumb?path=${encodeURIComponent(path)}&max_w=${maxW}`;
+}
+
+export function audioStreamUrl(path: string): string {
+  return `/api/audio/stream?path=${encodeURIComponent(path)}`;
+}
+
+export async function browseFolder(): Promise<string> {
+  const res = await fetch("/api/browse-folder", { method: "POST" });
+  if (!res.ok) throw new Error("打开文件夹选择窗口失败");
+  const data = await res.json();
+  return data.path || "";
+}
+
+export async function browseAudio(): Promise<{ path: string; duration: number }> {
+  const res = await fetch("/api/browse-audio", { method: "POST" });
+  if (!res.ok) throw new Error("打开音频选择窗口失败");
+  return res.json();
+}
+
+export async function scanFolder(folderPath: string): Promise<ScanResponse> {
+  const res = await fetch("/api/scan-folder", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ folder_path: folderPath }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "扫描文件夹失败");
+  }
+  return res.json();
+}
+
+export async function saveProject(folderPath: string, data: ProjectData): Promise<void> {
+  const res = await fetch("/api/project/save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ folder_path: folderPath, data }),
+  });
+  if (!res.ok) throw new Error("保存工程失败");
+}
+
+export async function startRender(payload: {
+  folder_path: string;
+  image_paths: string[];
+  boxes: PipBox[];
+  target_width: number;
+  target_ratio: number;
+  beat_times: number[];
+  end_time: number;
+  fps: number;
+  hold_frames: number;
+  still_beats: number;
+  loop: boolean;
+  audio_path?: string;
+  output_filename: string;
+}): Promise<{ job_id: string; output_path: string }> {
+  const res = await fetch("/api/render/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "启动渲染失败");
+  }
+  return res.json();
+}
+
+export async function getRenderStatus(jobId: string): Promise<RenderStatusResponse> {
+  const res = await fetch(`/api/render/status/${encodeURIComponent(jobId)}`);
+  if (!res.ok) throw new Error("获取渲染进度失败");
+  return res.json();
+}
