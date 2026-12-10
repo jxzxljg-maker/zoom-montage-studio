@@ -108,7 +108,14 @@ select:focus {
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.topbar button,
+.topbar select {
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -288,14 +295,21 @@ select:focus {
 }
 
 .stage-toolbar {
-  height: 48px;
-  padding: 0 16px;
+  min-height: 48px;
+  padding: 6px 14px;
   background: var(--panel);
   border-top: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 10px;
   flex-shrink: 0;
+}
+
+@media (max-width: 1280px) {
+  .stage-toolbar .hint-text {
+    display: none;
+  }
 }
 
 .inspector {
