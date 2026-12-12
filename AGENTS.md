@@ -1,8 +1,7 @@
 # 无限画中画工作台（Zoom Montage Studio）项目规范
 
 > **中文名**：无限画中画工作台  
-> **目录位置**：`h:\ai\antigravity\自媒体\zoom-montage-studio`  
-> **GitHub 仓库**：`jxzxljg-maker/zoom-montage-studio`（当前 Private，打磨成熟后转 Public 开源）
+> **GitHub 仓库**：`jxzxljg-maker/zoom-montage-studio`
 
 本文件为本子项目的**独立项目记忆**，不与 `自媒体/` 下其他子项目串线。任何新对话接手本项目迭代时，**第一步必须先读本文件与同目录下的 `ROADMAP.md`**。
 
@@ -18,7 +17,7 @@
   - 设计目标：未来可直接零重写移植到微信 / 抖音 / 小红书小程序（UniApp / Taro Canvas 2D）。
 - **前端界面 `frontend/`**：React + Vite + TypeScript（端口 `5173`，通过 Vite 代理 `/api` 到后端 `8765`）。
 - **本地后端 `backend/`**：Python (`uv` 隔离环境 `backend/.venv`) + FastAPI + Pillow + FFmpeg（端口 `8765`）。
-- **环境复用红线**：严格遵守 `H:\ai\toolbox\TOOLBOX.md`，复用全局 `pnpm`、`uv`、`FFmpeg`，严禁重复安装。
+- **环境复用红线**：优先复用本机已安装的 `pnpm`、`uv`、`FFmpeg`，避免重复下载安装。
 
 ## 3. 文件收纳与目录结构规范
 - 所有测试产物、导出成片统一放进 `renders/`（已被 `.gitignore` 忽略），**严禁把任何临时脚本或视频输出到外层 `自媒体/` 根目录**。

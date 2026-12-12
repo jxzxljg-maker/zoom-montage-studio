@@ -24,4 +24,5 @@ Thumbs.db
 *.mov
 *.wav
 *.mp3
+!backend/assets/presets/*.mp3
 *.local.json
