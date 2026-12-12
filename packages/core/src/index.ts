@@ -249,3 +249,67 @@ export function buildStepFrameSchedule(params: {
 
   return schedule;
 }
+
+/**
+ * 为「全自动一键成片」生成防挡脸、四角交替错位的小图坐标序列。
+ * 避开正中央常见人像主体区，确保相邻两张小图不落在同一角落。
+ */
+export function generateAutoPipBoxes(count: number, seed = 2026): PipBox[] {
+  // 8 个避开正中央人像的黄金留白锚点：左上 -> 右下 -> 左下 -> 右上 交替错位
+  const anchors: Array<{ x: number; y: number; scale: number }> = [
+    { x: 0.07, y: 0.11, scale: 0.19 }, // 左上
+    { x: 0.72, y: 0.67, scale: 0.19 }, // 右下
+    { x: 0.08, y: 0.66, scale: 0.18 }, // 左下
+    { x: 0.73, y: 0.12, scale: 0.19 }, // 右上
+    { x: 0.09, y: 0.38, scale: 0.17 }, // 左中偏上
+    { x: 0.74, y: 0.39, scale: 0.17 }, // 右中偏下
+    { x: 0.15, y: 0.13, scale: 0.18 }, // 偏左上
+    { x: 0.68, y: 0.64, scale: 0.18 }, // 偏右下
+  ];
+
+  // 简单可复现伪随机，方便用户点击「换一批随机排版」
+  let s = Math.abs(Math.floor(seed)) || 1;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s / 4294967296;
+  };
+
+  const boxes: PipBox[] = [];
+  for (let i = 0; i < count; i++) {
+    const a = anchors[i % anchors.length];
+    const jitterX = (rand() - 0.5) * 0.05;
+    const jitterY = (rand() - 0.5) * 0.05;
+    const jitterS = (rand() - 0.5) * 0.03;
+    boxes.push(
+      clampPipBox({
+        x: a.x + jitterX,
+        y: a.y + jitterY,
+        scale: a.scale + jitterS,
+      })
+    );
+  }
+  return boxes;
+}
+
+/**
+ * 将内置音乐模板的鼓点列表适配到任意张数照片：
+ * - 若张数恰好匹配模板（如 14 张闭环对应 15 个鼓点），100% 精准套用原鼓点；
+ * - 若张数不同，按整首歌有效时长均匀映射到对应过渡次数。
+ */
+export function adaptPresetBeats(
+  presetBeats: number[],
+  presetEndTime: number,
+  imageCount: number,
+  loop: boolean
+): { beatTimes: number[]; endTime: number } {
+  const transitions = loop ? imageCount : Math.max(1, imageCount - 1);
+  if (presetBeats.length === transitions + 1) {
+    return { beatTimes: [...presetBeats], endTime: presetEndTime };
+  }
+  const usable = Math.max(1, presetEndTime - 0.27);
+  const step = usable / transitions;
+  const beatTimes = Array.from({ length: transitions + 1 }, (_, i) =>
+    Number((i * step).toFixed(3))
+  );
+  return { beatTimes, endTime: presetEndTime };
+}
