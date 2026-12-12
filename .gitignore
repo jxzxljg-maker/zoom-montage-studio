@@ -11,6 +11,7 @@ dist/
 backend/.cache/
 backend/renders/
 backend/workspaces/
+renders/
 
 # OS & Editor
 .DS_Store
