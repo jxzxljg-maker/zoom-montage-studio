@@ -39,6 +39,19 @@ export interface RecentProjectItem {
   updated_at: string;
 }
 
+export interface MusicPreset {
+  id: string;
+  name: string;
+  recommended_images: number;
+  audio_path: string;
+  audio_name: string;
+  duration: number;
+  hold_frames: number;
+  still_beats: number;
+  beat_times: number[];
+  end_time: number;
+}
+
 export interface ScanResponse {
   folder_path: string;
   images: ScannedImage[];
@@ -87,6 +100,13 @@ export async function getRecentProjects(): Promise<RecentProjectItem[]> {
   if (!res.ok) return [];
   const data = await res.json();
   return data.projects || [];
+}
+
+export async function getPresets(): Promise<MusicPreset[]> {
+  const res = await fetch("/api/presets");
+  if (!res.ok) return [];
+  const data = await res.json();
+  return data.presets || [];
 }
 
 export async function uploadImages(files: File[], folderPath = ""): Promise<ScanResponse> {

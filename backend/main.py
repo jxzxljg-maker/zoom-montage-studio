@@ -32,9 +32,11 @@ BASE_DIR = Path(__file__).parent
 CACHE_DIR = BASE_DIR / ".cache" / "thumbs"
 AUDIO_CACHE_DIR = BASE_DIR / ".cache" / "audio"
 WORKSPACES_DIR = BASE_DIR / "workspaces"
+PRESETS_DIR = BASE_DIR / "assets" / "presets"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 WORKSPACES_DIR.mkdir(parents=True, exist_ok=True)
+PRESETS_DIR.mkdir(parents=True, exist_ok=True)
 
 PROJECT_FILENAME = ".zoom-montage-project.json"
 RENDER_JOBS: dict[str, dict[str, Any]] = {}
@@ -101,7 +103,28 @@ def _scan_dir_images(folder: Path) -> list[dict[str, Any]]:
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "3.0.0-dev"}
+    return {"status": "ok", "version": "4.0.0-dev"}
+
+
+@app.get("/api/presets")
+def get_presets():
+    """返回内置爆款音乐卡点模板"""
+    hot_bgm = PRESETS_DIR / "hot_bgm_13s.mp3"
+    presets = []
+    if hot_bgm.is_file():
+        presets.append({
+            "id": "hot_bgm_13s",
+            "name": "爆款卡点神曲（13.43s · 推荐 14 张图闭环）",
+            "recommended_images": 14,
+            "audio_path": str(hot_bgm),
+            "audio_name": "爆款卡点神曲_13s.mp3",
+            "duration": 13.433,
+            "hold_frames": 4,
+            "still_beats": 2,
+            "beat_times": [0.0, 1.1, 2.2, 3.2, 4.1, 5.0, 5.9, 7.0, 8.0, 8.8, 9.7, 10.6, 11.5, 12.333, 13.167],
+            "end_time": 13.433,
+        })
+    return {"presets": presets}
 
 
 @app.get("/api/recent-projects")
@@ -304,10 +327,16 @@ def open_folder(req: OpenFolderRequest):
     p = Path(req.path.strip().strip('"'))
     if not p.exists():
         raise HTTPException(status_code=404, detail="路径不存在")
-    if p.is_file():
-        subprocess.Popen(["explorer", "/select,", str(p)])
-    else:
-        subprocess.Popen(["explorer", str(p)])
+    norm_p = os.path.normpath(str(p))
+    try:
+        if p.is_file():
+            # Windows explorer /select,"<path>" 必须连在一起传字符串，否则中文路径会失效
+            subprocess.Popen(f'explorer /select,"{norm_p}"')
+        else:
+            os.startfile(norm_p)
+    except Exception:
+        target_dir = str(p.parent if p.is_file() else p)
+        os.startfile(os.path.normpath(target_dir))
     return {"opened": True}
 
 
