@@ -1,15 +1,12 @@
 import React from "react";
-import {
-  ASPECT_RATIO_PRESETS,
-  type PipBox,
-} from "@zoom-montage/core";
+import { ASPECT_RATIO_PRESETS, type PipBox } from "@zoom-montage/core";
 import {
   Film,
   FolderOpen,
   ImagePlus,
   Play,
   Shuffle,
-  Sliders,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -67,96 +64,49 @@ export const AutoModeWorkspace: React.FC<AutoModeWorkspaceProps> = ({
   onOpenRenderModal,
 }) => {
   return (
-    <div
-      style={{
-        flex: 1,
-        display: "grid",
-        gridTemplateColumns: "340px 1fr",
-        minHeight: 0,
-        background: "var(--bg)",
-      }}
-    >
-      {/* 左侧：极简 3 步全自动控制流 */}
-      <aside
-        style={{
-          background: "var(--panel)",
-          borderRight: "1px solid var(--border)",
-          padding: 16,
-          overflowY: "auto",
-          display: "flex",
-          flexDirection: "column",
-          gap: 14,
-        }}
-      >
+    <div className="auto-workspace">
+      <aside className="auto-panel">
         <div
+          className="inspector-section"
           style={{
-            display: "flex",
+            flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
+            padding: "12px 16px",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 14 }}>
-            <Sparkles size={16} color="#f59e0b" />
-            <span>全自动一键成片</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 600, fontSize: 13 }}>
+            <Sparkles size={14} strokeWidth={1.8} color="var(--accent)" />
+            <span>全自动</span>
           </div>
-          <button className="ghost" onClick={onSwitchToManual} title="带着当前排版直接转去手动精细调整">
-            <Sliders size={12} /> 转去手动微调
+          <button className="ghost" onClick={onSwitchToManual} title="带着当前排版转入手动精调">
+            <SlidersHorizontal size={12} strokeWidth={1.75} /> 手动微调
           </button>
         </div>
 
-        {/* Step 1: 导入照片 */}
-        <div className="section-card">
+        {/* 素材 */}
+        <div className="inspector-section">
           <div className="section-title">
-            <span>① 选照片（当前 {images.length} 张）</span>
-            <button className="primary" onClick={onOpenImageUpload}>
-              <ImagePlus size={12} /> {images.length > 0 ? "追加照片" : "拖入照片"}
+            <span>
+              素材 <span className="section-meta tabular">{images.length}</span>
+            </span>
+            <button onClick={onOpenImageUpload}>
+              <ImagePlus size={12} strokeWidth={1.75} />
+              {images.length > 0 ? "追加" : "导入"}
             </button>
           </div>
-          <div className="hint-text">
-            推荐导入 <strong>14 张</strong> 照片完美踩满 15 个鼓点；导入其他张数也能自动适配整首歌。
-          </div>
 
-          {images.length > 0 && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(4, 1fr)",
-                gap: 6,
-                maxHeight: 168,
-                overflowY: "auto",
-                marginTop: 4,
-              }}
-            >
+          {images.length > 0 ? (
+            <div className="auto-grid">
               {images.map((im, idx) => (
-                <div
-                  key={im.path}
-                  style={{
-                    position: "relative",
-                    aspectRatio: "16/9",
-                    borderRadius: 4,
-                    overflow: "hidden",
-                    background: "#000",
-                    border: "1px solid var(--border)",
-                  }}
-                >
-                  <img
-                    src={thumbUrl(im.path, 200)}
-                    alt={im.name}
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                  />
-                  <span className="thumb-idx">{idx + 1}</span>
+                <div key={im.path} className="auto-thumb">
+                  <img src={thumbUrl(im.path, 200)} alt={im.name} />
+                  <span className="thumb-idx tabular">{idx + 1}</span>
                   {images.length > 2 && (
                     <button
+                      className="auto-thumb-del"
                       onClick={() => onRemoveImage(idx)}
                       title="移除"
-                      style={{
-                        position: "absolute",
-                        right: 2,
-                        top: 2,
-                        padding: 2,
-                        background: "rgba(0,0,0,0.7)",
-                        border: "none",
-                      }}
                     >
                       <Trash2 size={10} />
                     </button>
@@ -164,17 +114,19 @@ export const AutoModeWorkspace: React.FC<AutoModeWorkspaceProps> = ({
                 </div>
               ))}
             </div>
+          ) : (
+            <div className="hint-text">推荐 14 张，任意张数均可自动适配</div>
           )}
         </div>
 
-        {/* Step 2: 内置爆款神曲 & 自动防挡脸排版 */}
-        <div className="section-card">
+        {/* 配乐与排版 */}
+        <div className="inspector-section">
           <div className="section-title">
-            <span>② 爆款神曲 & 智能排版</span>
+            <span>配乐与排版</span>
           </div>
 
           <div className="field-row">
-            <label>画面比例</label>
+            <label>画幅</label>
             <select
               value={aspectPresetId}
               onChange={(e) => onChangeAspectPresetId(e.target.value)}
@@ -189,47 +141,49 @@ export const AutoModeWorkspace: React.FC<AutoModeWorkspaceProps> = ({
 
           {preset ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <div style={{ fontSize: 12, color: "var(--accent)", fontWeight: 600 }}>
-                已自动匹配：{preset.name}
+              <div style={{ fontSize: 12, color: "var(--text)", fontWeight: 500 }}>
+                {preset.name}
               </div>
               <audio
+                className="dark-audio"
                 controls
                 src={audioStreamUrl(preset.audio_path)}
-                style={{ width: "100%", height: 32 }}
               />
             </div>
           ) : (
-            <div className="hint-text">正在加载内置音乐模板...</div>
+            <div className="hint-text">加载内置配乐...</div>
           )}
 
           <button
             onClick={onRerollLayout}
             disabled={images.length < 2}
-            style={{ width: "100%", justifyContent: "center", marginTop: 2 }}
+            style={{ width: "100%", justifyContent: "center", padding: "8px 12px" }}
           >
-            <Shuffle size={13} /> 换一批随机错位排版（自动避开人脸）
+            <Shuffle size={13} strokeWidth={1.75} /> 换一批排版
           </button>
         </div>
 
-        {/* Step 3: 一键出片 */}
-        <div className="section-card">
+        {/* 导出 */}
+        <div className="inspector-section">
           <div className="section-title">
-            <span>③ 一键导出 2K 高清成片</span>
+            <span>导出</span>
+            <span className="section-meta">2K</span>
           </div>
+
           <button
             className="primary"
-            style={{ width: "100%", justifyContent: "center", padding: "11px 12px", fontSize: 13 }}
+            style={{ width: "100%", justifyContent: "center", padding: "10px 14px", fontSize: 13 }}
             disabled={images.length < 2 || renderJob?.status === "running"}
             onClick={onStartRender}
           >
-            <Film size={15} />
+            <Film size={14} strokeWidth={1.8} />
             {renderJob?.status === "running"
-              ? `正在极速生成 ${renderJob.progress}%...`
-              : "⚡ 一键生成高清成片"}
+              ? `导出中 ${renderJob.progress}%`
+              : "导出 2K 成片"}
           </button>
 
           {renderJob && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <div className="progress-bar">
                 <div className="progress-fill" style={{ width: `${renderJob.progress}%` }} />
               </div>
@@ -241,15 +195,16 @@ export const AutoModeWorkspace: React.FC<AutoModeWorkspaceProps> = ({
                     style={{ flex: 1, justifyContent: "center" }}
                     onClick={onOpenRenderModal}
                   >
-                    <Play size={12} /> 全屏观看 / 下载
+                    <Play size={12} /> 播放 / 下载
                   </button>
                   <button
+                    className="icon-btn"
                     onClick={() =>
                       openFolderInExplorer(renderJob.result!.output_path).catch(() => {})
                     }
                     title="打开所在文件夹"
                   >
-                    <FolderOpen size={12} />
+                    <FolderOpen size={13} />
                   </button>
                 </div>
               )}
@@ -263,19 +218,23 @@ export const AutoModeWorkspace: React.FC<AutoModeWorkspaceProps> = ({
         <div className="stage-center">
           <div className="stage-viewport">
             <div className="empty-state">
-              <Sparkles size={46} color="#f59e0b" />
-              <div style={{ fontSize: 18, fontWeight: 700, color: "var(--text)" }}>
-                全自动一键成片模式
+              <div className="empty-state-icon">
+                <Sparkles size={22} strokeWidth={1.75} />
               </div>
-              <div className="hint-text">
-                不需要手动调位置！直接把照片拖进来（推荐 14 张），系统自动匹配爆款神曲 15 个鼓点并错位排版，右侧立刻预览，满意直接一键导出 2K 成片。
+              <div>
+                <div style={{ fontSize: 17, fontWeight: 600, color: "var(--text)" }}>
+                  拖入照片，自动生成成片
+                </div>
+                <div className="hint-text" style={{ marginTop: 6 }}>
+                  推荐 14 张 · 自动卡点与防挡脸错位排版
+                </div>
               </div>
               <button
                 className="primary"
-                style={{ padding: "10px 20px", fontSize: 13 }}
+                style={{ padding: "10px 22px", fontSize: 13 }}
                 onClick={onOpenImageUpload}
               >
-                <ImagePlus size={15} /> 拖入 / 选择照片开始
+                <ImagePlus size={14} strokeWidth={1.8} /> 选择照片
               </button>
             </div>
           </div>

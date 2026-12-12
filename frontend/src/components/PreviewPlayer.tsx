@@ -196,8 +196,8 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
       <div className="stage-viewport">
         {loadedCount < images.length ? (
           <div className="empty-state">
-            <div>
-              正在预加载预览画帧 ({loadedCount}/{images.length})...
+            <div className="tabular" style={{ fontSize: 13 }}>
+              预加载画面 {loadedCount} / {images.length}
             </div>
           </div>
         ) : (
@@ -208,8 +208,8 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             style={{
               maxWidth: "100%",
               maxHeight: "100%",
-              borderRadius: 6,
-              boxShadow: "0 18px 50px rgba(0,0,0,0.65)",
+              borderRadius: 4,
+              boxShadow: "0 24px 64px rgba(0,0,0,0.78), 0 0 0 1px rgba(255,255,255,0.08)",
             }}
           />
         )}
@@ -221,18 +221,21 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           className="primary"
           disabled={loadedCount < images.length}
           onClick={() => setIsPlaying((v) => !v)}
+          style={{ minWidth: 78, justifyContent: "center" }}
         >
-          {isPlaying ? <Pause size={14} /> : <Play size={14} />}
-          {isPlaying ? "暂停" : "播放预览"}
+          {isPlaying ? <Pause size={13} strokeWidth={2} /> : <Play size={13} strokeWidth={2} />}
+          {isPlaying ? "暂停" : "播放"}
         </button>
 
         <button
+          className="ghost icon-btn"
           onClick={() => {
             setIsPlaying(false);
             setFrameIdx(0);
           }}
+          title="从头播放"
         >
-          <RotateCcw size={13} /> 重播
+          <RotateCcw size={13} strokeWidth={1.75} />
         </button>
 
         <input
@@ -247,13 +250,20 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           style={{ flex: 1 }}
         />
 
-        <span style={{ fontSize: 12, color: "var(--muted)", minWidth: 92, textAlign: "right" }}>
+        <span
+          className="tabular"
+          style={{ fontSize: 11, color: "var(--text-secondary)", minWidth: 88, textAlign: "right" }}
+        >
           {curSec.toFixed(2)}s / {totalSec.toFixed(2)}s
         </span>
 
         {audioPath && (
-          <button className="ghost" onClick={() => setMuted((m) => !m)} title="静音/取消静音">
-            {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+          <button
+            className="ghost icon-btn"
+            onClick={() => setMuted((m) => !m)}
+            title={muted ? "取消静音" : "静音"}
+          >
+            {muted ? <VolumeX size={14} strokeWidth={1.75} /> : <Volume2 size={14} strokeWidth={1.75} />}
           </button>
         )}
       </div>

@@ -52,33 +52,43 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
-            {mode === "images" ? <ImagePlus size={16} color="#f59e0b" /> : <Music size={16} color="#f59e0b" />}
-            <span>{mode === "images" ? (hasExistingFolder ? "添加 / 导入图片" : "导入图片素材") : "上传 BGM 音频或参考视频"}</span>
+          <div className="modal-title">
+            {mode === "images" ? (
+              <ImagePlus size={15} strokeWidth={1.8} color="var(--accent)" />
+            ) : (
+              <Music size={15} strokeWidth={1.8} color="var(--accent)" />
+            )}
+            <span>
+              {mode === "images"
+                ? hasExistingFolder
+                  ? "追加图片"
+                  : "导入图片"
+                : "导入音频 / 视频"}
+            </span>
           </div>
-          <button className="ghost" onClick={onClose}>
-            <X size={16} />
+          <button className="ghost icon-btn" onClick={onClose} title="关闭">
+            <X size={15} />
           </button>
         </div>
 
-        {mode === "images" && (
-          <div className="modal-tabs">
-            <button
-              className={tab === "upload" ? "active" : ""}
-              onClick={() => setTab("upload")}
-            >
-              拖拽 / 选择图片
-            </button>
-            <button
-              className={tab === "folder" ? "active" : ""}
-              onClick={() => setTab("folder")}
-            >
-              本地 / NAS 文件夹
-            </button>
-          </div>
-        )}
+        <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {mode === "images" && (
+            <div className="segmented" style={{ alignSelf: "flex-start" }}>
+              <button
+                className={tab === "upload" ? "active" : ""}
+                onClick={() => setTab("upload")}
+              >
+                拖拽 / 选择
+              </button>
+              <button
+                className={tab === "folder" ? "active" : ""}
+                onClick={() => setTab("folder")}
+              >
+                本地 / NAS 路径
+              </button>
+            </div>
+          )}
 
-        <div className="modal-body">
           {tab === "upload" || mode === "audio" ? (
             <div
               className={`dropzone ${dragging ? "dragging" : ""}`}
@@ -93,28 +103,30 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 handleFiles(e.dataTransfer.files);
               }}
             >
-              <Upload size={34} color={dragging ? "#fbbf24" : "#8b95a8"} />
-              <div style={{ fontSize: 14, fontWeight: 600 }}>
+              <Upload
+                size={28}
+                strokeWidth={1.5}
+                color={dragging ? "var(--accent)" : "var(--text-secondary)"}
+              />
+              <div style={{ fontSize: 14, fontWeight: 500, color: "var(--text)" }}>
                 {busy
-                  ? "正在上传并解析..."
+                  ? "正在导入..."
                   : mode === "images"
-                  ? "将图片拖拽至此区域"
-                  : "将 MP3 / WAV / MP4 拖拽至此区域"}
+                  ? "拖入图片至此"
+                  : "拖入音频或视频至此"}
               </div>
-              <div className="hint-text">- 或 -</div>
               <button
                 className="primary"
                 disabled={busy}
                 onClick={() => fileInputRef.current?.click()}
+                style={{ padding: "8px 18px" }}
               >
-                {mode === "images" ? "从本地添加图片" : "从本地选择音频 / 视频"}
+                {mode === "images" ? "选择图片" : "选择文件"}
               </button>
               <div className="hint-text">
                 {mode === "images"
-                  ? hasExistingFolder
-                    ? "新拖入的图片会自动保存到当前项目文件夹并追加到序列末尾"
-                    : "支持多选 JPG / PNG / WEBP，系统会自动为你建好工作区文件夹"
-                  : "支持 MP3 / WAV / M4A，也支持直接拖入 MP4/MOV 视频自动提取音轨"}
+                  ? "JPG / PNG / WEBP"
+                  : "MP3 / WAV / M4A / MP4 / MOV（视频自动抽音轨）"}
               </div>
               <input
                 ref={fileInputRef}
@@ -130,15 +142,12 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               />
             </div>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12, padding: "12px 0" }}>
-              <div className="hint-text">
-                如果你已经在硬盘或 NAS 里整理好了整个文件夹，可以直接扫描导入（原图不复制，秒开预览）：
-              </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <div style={{ display: "flex", gap: 8 }}>
                 <input
                   type="text"
                   style={{ flex: 1 }}
-                  placeholder="粘贴本地或 NAS 文件夹路径，例如 Y:\5ai自媒体\..."
+                  placeholder="粘贴本地或 NAS 文件夹路径..."
                   value={pathText}
                   onChange={(e) => setPathText(e.target.value)}
                   onKeyDown={async (e) => {
@@ -172,7 +181,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     }
                   }}
                 >
-                  扫描导入
+                  扫描
                 </button>
               </div>
               <div>
@@ -191,15 +200,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     }
                   }}
                 >
-                  <FolderOpen size={14} /> 打开系统文件夹选择窗口
+                  <FolderOpen size={13} strokeWidth={1.75} /> 浏览文件夹
                 </button>
               </div>
             </div>
           )}
 
-          {err && (
-            <div style={{ color: "#fca5a5", fontSize: 12, marginTop: 10 }}>{err}</div>
-          )}
+          {err && <div style={{ color: "var(--danger)", fontSize: 12 }}>{err}</div>}
         </div>
       </div>
     </div>

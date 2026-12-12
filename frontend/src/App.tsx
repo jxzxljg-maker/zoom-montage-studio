@@ -10,10 +10,10 @@ import {
 import {
   ArrowDown,
   ArrowDownToLine,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   ArrowUpToLine,
-  CheckCircle2,
-  Circle,
   Film,
   FolderOpen,
   Home,
@@ -21,9 +21,10 @@ import {
   Music,
   Play,
   Save,
-  Sliders,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   audioStreamUrl,
@@ -96,6 +97,12 @@ export default function App() {
 
   const [errorMsg, setErrorMsg] = useState("");
   const [saveToast, setSaveToast] = useState("");
+
+  useEffect(() => {
+    if (!saveToast) return;
+    const t = window.setTimeout(() => setSaveToast(""), 2400);
+    return () => window.clearTimeout(t);
+  }, [saveToast]);
 
   // 画幅比例设置
   const [aspectPresetId, setAspectPresetId] = useState("19.5:9");
@@ -398,7 +405,7 @@ export default function App() {
         });
         setBoxesByPath(nextBoxes);
         setCalibratedByPath(nextCal);
-        setSaveToast("已自动生成防挡脸错位排版并匹配神曲鼓点");
+        setSaveToast("已生成排版与鼓点");
       }
     },
     [activePreset, autoSeed]
@@ -498,7 +505,7 @@ export default function App() {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       saveProject(folderPath, buildProjectSnapshot())
-        .then(() => setSaveToast("工程已自动保存"))
+        .then(() => setSaveToast("已保存"))
         .catch(() => {});
     }, 600);
     return () => {
@@ -667,358 +674,261 @@ export default function App() {
 
   const calibratedCount = images.filter((im) => calibratedByPath[im.path]).length;
 
+  const isHomeVisible = showHome || (workflowMode === "manual" && images.length < 2);
+
   return (
     <div className="app-shell">
-      {/* 顶部工具栏 */}
+      {/* 顶部导航栏：三段式极简暗房顶栏 */}
       <header className="topbar">
-        <button
-          className={showHome ? "primary" : ""}
-          onClick={() => {
-            if (showHome && images.length >= 2) {
-              setShowHome(false);
-            } else {
-              handleGoHome();
-            }
-          }}
-          title="返回主页 / 切换项目（参考 PS 主页入口）"
-        >
-          <Home size={14} /> {showHome && images.length >= 2 ? "返回编辑" : "主页"}
-        </button>
-
-        <div className="brand">无限画中画 V4</div>
-
-        <button className="primary" onClick={() => setUploadModalMode("images")}>
-          <ImagePlus size={14} /> {showHome || images.length === 0 ? "新建 / 导入项目" : "追加图片"}
-        </button>
-
-        {workflowMode === "manual" && !showHome && (
-          <>
-            <select
-              value={aspectPresetId}
-              onChange={(e) => setAspectPresetId(e.target.value)}
-              title="选择画幅比例"
+        <div className="topbar-left">
+          {isHomeVisible && images.length >= 2 ? (
+            <button onClick={() => setShowHome(false)} title="返回当前项目">
+              <ArrowLeft size={13} strokeWidth={1.8} /> 继续编辑
+            </button>
+          ) : (
+            <button
+              className={`ghost icon-btn ${isHomeVisible ? "active" : ""}`}
+              onClick={handleGoHome}
+              title="主页与最近项目"
             >
-              {ASPECT_RATIO_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-              <option value="custom">自定义比例</option>
-            </select>
+              <Home size={15} strokeWidth={1.75} />
+            </button>
+          )}
 
-            {aspectPresetId === "custom" && (
-              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={customRatioW}
-                  onChange={(e) => setCustomRatioW(Math.max(1, Number(e.target.value)))}
-                  style={{ width: 52 }}
-                />
-                <span>:</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={customRatioH}
-                  onChange={(e) => setCustomRatioH(Math.max(1, Number(e.target.value)))}
-                  style={{ width: 48 }}
-                />
-              </div>
-            )}
-          </>
-        )}
+          <div className="brand">
+            <span className="brand-dot" />
+            <span>无限画中画</span>
+          </div>
 
-        <div className="spacer" />
+          <div className="topbar-divider" />
 
-        {saveToast && (
-          <span
-            style={{
-              fontSize: 11,
-              color: "var(--muted)",
-              display: "flex",
-              alignItems: "center",
-              gap: 4,
-              whiteSpace: "nowrap",
-            }}
-          >
-            <Save size={12} /> {saveToast}
-          </span>
-        )}
-
-        {/* 全自动一键成片 / 专业手动模式 随时切换 */}
-        <div className="mode-tabs" title="随时切换全自动或手动模式，当前照片与进度完全保留">
           <button
-            className={workflowMode === "auto" ? "active" : ""}
-            onClick={() => {
-              setIsFullscreen(false);
-              setWorkflowMode("auto");
-              if (images.length >= 2) {
-                // 若还没配神曲或还没标完，自动配齐神曲鼓点（保留已手动标好的坐标，若全未标则自动排版）
-                const anyCalibrated = Object.values(calibratedByPath).some(Boolean);
-                applyBuiltInPreset(images, !anyCalibrated);
-              }
-            }}
+            className={isHomeVisible || images.length === 0 ? "primary" : ""}
+            onClick={() => setUploadModalMode("images")}
           >
-            <Sparkles size={13} /> 全自动一键
+            <ImagePlus size={13} strokeWidth={1.8} />
+            {isHomeVisible || images.length === 0 ? "新建项目" : "追加图片"}
           </button>
-          <button
-            className={workflowMode === "manual" ? "active" : ""}
-            onClick={() => setWorkflowMode("manual")}
-          >
-            <Sliders size={13} /> 专业手动
-          </button>
+
+          {workflowMode === "manual" && !isHomeVisible && (
+            <>
+              <select
+                value={aspectPresetId}
+                onChange={(e) => setAspectPresetId(e.target.value)}
+                title="画幅比例"
+              >
+                {ASPECT_RATIO_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+                <option value="custom">自定义</option>
+              </select>
+
+              {aspectPresetId === "custom" && (
+                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={customRatioW}
+                    onChange={(e) => setCustomRatioW(Math.max(1, Number(e.target.value)))}
+                    style={{ width: 50 }}
+                  />
+                  <span style={{ color: "var(--muted)" }}>:</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={customRatioH}
+                    onChange={(e) => setCustomRatioH(Math.max(1, Number(e.target.value)))}
+                    style={{ width: 46 }}
+                  />
+                </div>
+              )}
+            </>
+          )}
         </div>
 
-        {workflowMode === "manual" && !showHome && (
-          <div className="mode-tabs">
+        <div className="topbar-center">
+          <div className="segmented" title="切换模式（进度完全互通）">
             <button
-              className={mode === "calibrate" ? "active" : ""}
-              onClick={() => setMode("calibrate")}
-              disabled={images.length < 2}
+              className={!isHomeVisible && workflowMode === "auto" ? "active" : ""}
+              onClick={() => {
+                setIsFullscreen(false);
+                setShowHome(false);
+                setWorkflowMode("auto");
+                if (images.length >= 2) {
+                  const anyCalibrated = Object.values(calibratedByPath).some(Boolean);
+                  applyBuiltInPreset(images, !anyCalibrated);
+                }
+              }}
             >
-              标定画布
+              <Sparkles size={12} strokeWidth={1.8} /> 全自动
             </button>
             <button
-              className={mode === "preview" ? "active" : ""}
+              className={!isHomeVisible && workflowMode === "manual" ? "active" : ""}
               onClick={() => {
-                if (bgmPreviewAudioRef.current) bgmPreviewAudioRef.current.pause();
-                setIsFullscreen(false);
-                setMode("preview");
+                setWorkflowMode("manual");
+                if (images.length >= 2) setShowHome(false);
               }}
-              disabled={images.length < 2}
             >
-              <Play size={13} /> 实时预览
+              <SlidersHorizontal size={12} strokeWidth={1.8} /> 专业手动
             </button>
           </div>
-        )}
+
+          {workflowMode === "manual" && !isHomeVisible && (
+            <div className="segmented">
+              <button
+                className={mode === "calibrate" ? "active" : ""}
+                onClick={() => setMode("calibrate")}
+                disabled={images.length < 2}
+              >
+                标定
+              </button>
+              <button
+                className={mode === "preview" ? "active" : ""}
+                onClick={() => {
+                  if (bgmPreviewAudioRef.current) bgmPreviewAudioRef.current.pause();
+                  setIsFullscreen(false);
+                  setMode("preview");
+                }}
+                disabled={images.length < 2}
+              >
+                <Play size={11} strokeWidth={2} /> 预览
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="topbar-right">
+          {saveToast && (
+            <span className="save-pill">
+              <Save size={11} strokeWidth={1.8} /> {saveToast}
+            </span>
+          )}
+        </div>
       </header>
 
       {errorMsg && (
-        <div
-          style={{
-            background: "rgba(239,68,68,0.16)",
-            borderBottom: "1px solid var(--danger)",
-            color: "#fca5a5",
-            padding: "6px 16px",
-            fontSize: 12,
-          }}
-        >
-          {errorMsg}
+        <div className="error-banner">
+          <span>{errorMsg}</span>
+          <button className="ghost icon-btn" onClick={() => setErrorMsg("")}>
+            <X size={13} />
+          </button>
         </div>
       )}
 
-      {/* 主页（双入口 + 最近工程） vs 全自动一键成片 vs 专业手动三栏工作区 */}
-      {showHome || (workflowMode === "manual" && images.length < 2) ? (
-        <div
-          style={{
-            flex: 1,
-            overflowY: "auto",
-            padding: "32px 40px",
-            display: "flex",
-            flexDirection: "column",
-            gap: 24,
-            background: "radial-gradient(circle at top, #171c26 0%, #0c0e12 65%)",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 12,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 22, fontWeight: 700, color: "var(--text)" }}>
-                无限画中画工作台
-              </div>
-              <div className="hint-text" style={{ marginTop: 4 }}>
-                选择一种创作方式开始（随时可在顶部栏自由切换，进度完全互通）
-              </div>
-            </div>
-            {images.length >= 2 && (
-              <button onClick={() => setShowHome(false)}>返回当前正在编辑的项目</button>
-            )}
-          </div>
-
-          {/* 两大核心模式入口卡片 */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
-              gap: 16,
-            }}
-          >
-            <div
-              onClick={() => {
-                setWorkflowMode("auto");
-                setShowHome(false);
-                if (images.length < 2) {
-                  setUploadModalMode("images");
-                } else {
-                  const anyCal = Object.values(calibratedByPath).some(Boolean);
-                  applyBuiltInPreset(images, !anyCal);
-                }
-              }}
-              style={{
-                background: "linear-gradient(135deg, rgba(245,158,11,0.16), rgba(20,23,30,0.95))",
-                border: "1.5px solid var(--accent)",
-                borderRadius: 12,
-                padding: "20px 22px",
-                cursor: "pointer",
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 16, fontWeight: 700, color: "var(--accent)" }}>
-                <Sparkles size={18} /> ⚡ 全自动一键成片（新手 / 快速出片推荐）
-              </div>
-              <div className="hint-text" style={{ fontSize: 12 }}>
-                只需拖入照片（推荐 14 张），自动匹配内置爆款神曲 15 鼓点 + 智能四角防挡脸错位排版，10 秒一键导出 2K 成片！做完还能随时转入手动微调。
+      {/* 主页 vs 全自动 vs 专业手动 */}
+      {isHomeVisible ? (
+        <div className="home-view">
+          <div className="home-container">
+            <div className="home-hero">
+              <div>
+                <h1 className="home-title">无限画中画</h1>
+                <p className="home-subtitle">选择创作方式，随时在顶栏无缝切换</p>
               </div>
             </div>
 
-            <div
-              onClick={() => {
-                setWorkflowMode("manual");
-                if (images.length >= 2) {
+            <div className="entry-grid">
+              <div
+                className="entry-card featured"
+                onClick={() => {
+                  setWorkflowMode("auto");
                   setShowHome(false);
-                } else {
-                  setUploadModalMode("images");
-                }
-              }}
-              style={{
-                background: "var(--panel)",
-                border: "1px solid var(--border)",
-                borderRadius: 12,
-                padding: "20px 22px",
-                cursor: "pointer",
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 16, fontWeight: 700, color: "var(--text)" }}>
-                <Sliders size={18} color="#94a3b8" /> 🎛️ 专业手动模式（精雕细琢）
-              </div>
-              <div className="hint-text" style={{ fontSize: 12 }}>
-                逐张像素级标定小图位置（对齐瞳孔、栏杆、接脚与窗框），支持 600% 放大全屏标定、撤销重做、自由更换 BGM 与微调单张卡点。
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div
-              style={{
-                fontSize: 13,
-                fontWeight: 600,
-                color: "var(--muted)",
-                marginBottom: 12,
-              }}
-            >
-              最近保存的工程 ({recentProjects.length})
-            </div>
-
-            {recentProjects.length === 0 ? (
-              <div
-                style={{
-                  padding: 48,
-                  borderRadius: 12,
-                  border: "1px dashed var(--border)",
-                  textAlign: "center",
-                  color: "var(--muted)",
+                  if (images.length < 2) {
+                    setUploadModalMode("images");
+                  } else {
+                    const anyCal = Object.values(calibratedByPath).some(Boolean);
+                    applyBuiltInPreset(images, !anyCal);
+                  }
                 }}
               >
-                <Film size={36} color="#f59e0b" style={{ marginBottom: 10 }} />
-                <div>还没有历史工程，点击右上角「新建项目 / 导入图片」开始吧</div>
+                <div className="entry-card-top">
+                  <div className="entry-icon">
+                    <Sparkles size={18} strokeWidth={1.8} />
+                  </div>
+                  <span className="entry-badge">推荐</span>
+                </div>
+                <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
+                  <div>
+                    <div className="entry-card-title">全自动一键成片</div>
+                    <div className="entry-card-desc">拖入照片，自动匹配鼓点与防挡脸排版</div>
+                  </div>
+                  <ArrowRight size={18} strokeWidth={1.6} className="entry-arrow" />
+                </div>
               </div>
-            ) : (
+
               <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-                  gap: 16,
+                className="entry-card"
+                onClick={() => {
+                  setWorkflowMode("manual");
+                  if (images.length >= 2) {
+                    setShowHome(false);
+                  } else {
+                    setUploadModalMode("images");
+                  }
                 }}
               >
-                {recentProjects.map((rp) => {
-                  const isCurrent = rp.folder_path === folderPath;
-                  return (
-                    <div
-                      key={rp.folder_path}
-                      onClick={() => handleScanFolderPath(rp.folder_path)}
-                      style={{
-                        background: "var(--panel)",
-                        border: isCurrent
-                          ? "1.5px solid var(--accent)"
-                          : "1px solid var(--border)",
-                        borderRadius: 10,
-                        overflow: "hidden",
-                        cursor: "pointer",
-                        transition: "transform 0.12s, border-color 0.12s",
-                      }}
-                    >
+                <div className="entry-card-top">
+                  <div className="entry-icon">
+                    <SlidersHorizontal size={18} strokeWidth={1.8} />
+                  </div>
+                </div>
+                <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
+                  <div>
+                    <div className="entry-card-title">专业手动标定</div>
+                    <div className="entry-card-desc">逐帧像素级对齐构图，精细控制节奏与配乐</div>
+                  </div>
+                  <ArrowRight size={18} strokeWidth={1.6} className="entry-arrow" />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="recent-section-header">
+                <div className="recent-section-title">
+                  最近项目
+                  <span className="recent-count tabular">{recentProjects.length}</span>
+                </div>
+              </div>
+
+              {recentProjects.length === 0 ? (
+                <div className="recent-empty">
+                  <Film size={28} strokeWidth={1.4} color="var(--muted)" />
+                  <div style={{ fontSize: 13 }}>暂无最近项目</div>
+                </div>
+              ) : (
+                <div className="recent-grid">
+                  {recentProjects.map((rp) => {
+                    const isCurrent = rp.folder_path === folderPath;
+                    return (
                       <div
-                        style={{
-                          width: "100%",
-                          aspectRatio: "19.5 / 9",
-                          background: "#000",
-                          position: "relative",
-                          overflow: "hidden",
-                        }}
+                        key={rp.folder_path}
+                        className={`project-card ${isCurrent ? "current" : ""}`}
+                        onClick={() => handleScanFolderPath(rp.folder_path)}
                       >
-                        {rp.cover_path && (
-                          <img
-                            src={thumbUrl(rp.cover_path, 480)}
-                            alt={rp.name}
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                              objectFit: "cover",
-                              display: "block",
-                            }}
-                          />
-                        )}
-                        {isCurrent && (
-                          <span
-                            style={{
-                              position: "absolute",
-                              right: 8,
-                              top: 8,
-                              background: "var(--accent)",
-                              color: "#111",
-                              fontSize: 10,
-                              fontWeight: 700,
-                              padding: "2px 7px",
-                              borderRadius: 4,
-                            }}
-                          >
-                            当前项目
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ padding: "10px 12px" }}>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>{rp.name}</div>
-                        <div
-                          className="hint-text"
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            marginTop: 4,
-                          }}
-                        >
-                          <span>
-                            {rp.image_count} 张图 · 已标 {rp.calibrated_count}
-                          </span>
-                          <span>{rp.updated_at}</span>
+                        <div className="project-cover">
+                          {rp.cover_path && (
+                            <img src={thumbUrl(rp.cover_path, 480)} alt={rp.name} />
+                          )}
+                          {isCurrent && <span className="project-current-pill">当前</span>}
+                        </div>
+                        <div className="project-info">
+                          <div className="project-name" title={rp.name}>
+                            {rp.name}
+                          </div>
+                          <div className="project-meta tabular">
+                            <span>
+                              {rp.image_count} 张 · 已标 {rp.calibrated_count}
+                            </span>
+                            <span>{rp.updated_at}</span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : workflowMode === "auto" ? (
@@ -1047,13 +957,15 @@ export default function App() {
       <div
         className={`workspace ${isFullscreen ? "fullscreen" : ""}`}
       >
-        {/* 左栏：支持长按拖拽自动滚动 + 置顶/置底 */}
+        {/* 左栏：极简序列列表（悬停显现排序/删除胶囊） */}
         {!isFullscreen && (
           <aside className="sidebar">
             <div className="sidebar-header">
-              <span>图片序列 ({images.length})</span>
-              <span style={{ color: "var(--accent)" }}>
-                已标 {calibratedCount}/{images.length}
+              <span>
+                序列 <span className="section-meta tabular">{images.length}</span>
+              </span>
+              <span className="tabular" style={{ color: "var(--accent)", fontSize: 11 }}>
+                {calibratedCount}/{images.length}
               </span>
             </div>
             <div className="thumb-list" ref={thumbListRef}>
@@ -1088,19 +1000,19 @@ export default function App() {
                   >
                     <div className="thumb-img-wrap">
                       <img src={thumbUrl(im.path, 240)} alt={im.name} loading="lazy" />
-                      <span className="thumb-idx">{String(idx + 1).padStart(2, "0")}</span>
+                      <span className="thumb-idx tabular">{String(idx + 1).padStart(2, "0")}</span>
                     </div>
                     <div className="thumb-meta">
                       <div className="thumb-name" title={im.name}>
                         {im.name}
                       </div>
-                      <div className={`thumb-status ${done ? "done" : ""}`}>
+                      <div className="thumb-status tabular">
                         {isNonLoopLast ? (
-                          <span>终点图</span>
+                          <span>终点</span>
                         ) : (
                           <>
-                            {done ? <CheckCircle2 size={11} /> : <Circle size={11} />}
-                            <span>嵌进 #{String(nextNum).padStart(2, "0")}</span>
+                            <span className={`status-dot ${done ? "done" : ""}`} />
+                            <span>→ #{String(nextNum).padStart(2, "0")}</span>
                           </>
                         )}
                       </div>
@@ -1110,7 +1022,7 @@ export default function App() {
                         className="ghost"
                         disabled={idx === 0}
                         onClick={() => reorderImages(idx, 0)}
-                        title="一键置顶"
+                        title="置顶"
                       >
                         <ArrowUpToLine size={11} />
                       </button>
@@ -1118,31 +1030,31 @@ export default function App() {
                         className="ghost"
                         disabled={idx === 0}
                         onClick={() => reorderImages(idx, idx - 1)}
-                        title="上移一位"
+                        title="上移"
                       >
                         <ArrowUp size={11} />
                       </button>
                       <button
                         className="ghost"
                         disabled={idx === images.length - 1}
-                        onClick={() => reorderImages(idx, images.length - 1)}
-                        title="一键置底"
-                      >
-                        <ArrowDownToLine size={11} />
-                      </button>
-                      <button
-                        className="ghost"
-                        disabled={idx === images.length - 1}
                         onClick={() => reorderImages(idx, idx + 1)}
-                        title="下移一位"
+                        title="下移"
                       >
                         <ArrowDown size={11} />
                       </button>
                       <button
                         className="ghost"
+                        disabled={idx === images.length - 1}
+                        onClick={() => reorderImages(idx, images.length - 1)}
+                        title="置底"
+                      >
+                        <ArrowDownToLine size={11} />
+                      </button>
+                      <button
+                        className="ghost"
                         disabled={images.length <= 2}
                         onClick={() => removeImage(idx)}
-                        title="移除此图"
+                        title="移除"
                       >
                         <Trash2 size={11} />
                       </button>
@@ -1188,24 +1100,26 @@ export default function App() {
           />
         )}
 
-        {/* 右栏：专业手动模式完整参数与渲染 */}
+        {/* 右栏：苹果原生发丝分隔检查器 */}
         {!isFullscreen && (
           <aside className="inspector">
-            <div className="section-card">
+            <div className="inspector-section">
               <div className="section-title">
-                <span>小图精确数值</span>
-                <span style={{ color: "var(--accent)", fontSize: 11 }}>
+                <span>位置与缩放</span>
+                <span className="section-meta tabular" style={{ color: "var(--accent)" }}>
                   {images.length >= 2
-                    ? `小图#${String(fgIndex + 1).padStart(2, "0")} → 大图#${String(
-                        bgIndex + 1
-                      ).padStart(2, "0")}`
+                    ? `#${String(fgIndex + 1).padStart(2, "0")} → #${String(bgIndex + 1).padStart(
+                        2,
+                        "0"
+                      )}`
                     : "-"}
                 </span>
               </div>
               <div className="grid-3">
                 <div className="mini-field">
-                  <span>X 位置 (%)</span>
+                  <span>X (%)</span>
                   <input
+                    className="tabular"
                     type="number"
                     step="0.2"
                     value={Number((currentBox.x * 100).toFixed(2))}
@@ -1215,8 +1129,9 @@ export default function App() {
                   />
                 </div>
                 <div className="mini-field">
-                  <span>Y 位置 (%)</span>
+                  <span>Y (%)</span>
                   <input
+                    className="tabular"
                     type="number"
                     step="0.2"
                     value={Number((currentBox.y * 100).toFixed(2))}
@@ -1226,8 +1141,9 @@ export default function App() {
                   />
                 </div>
                 <div className="mini-field">
-                  <span>大小 (%)</span>
+                  <span>缩放 (%)</span>
                   <input
+                    className="tabular"
                     type="number"
                     step="0.5"
                     value={Number((currentBox.scale * 100).toFixed(2))}
@@ -1239,77 +1155,88 @@ export default function App() {
               </div>
             </div>
 
-            <div className="section-card">
+            <div className="inspector-section">
               <div className="section-title">
                 <span>抽帧与闭环</span>
               </div>
               <div className="field-row">
-                <label>首尾无限闭环</label>
-                <input
-                  type="checkbox"
-                  checked={loop}
-                  onChange={(e) => setLoop(e.target.checked)}
-                />
+                <label>首尾闭环</label>
+                <label className="apple-switch">
+                  <input
+                    type="checkbox"
+                    checked={loop}
+                    onChange={(e) => setLoop(e.target.checked)}
+                  />
+                  <span className="apple-switch-track" />
+                </label>
               </div>
               <div className="field-row">
-                <label>抽帧节奏</label>
+                <label>抽帧</label>
                 <select
                   value={holdFrames}
                   onChange={(e) => setHoldFrames(Number(e.target.value))}
                 >
-                  <option value={3}>一拍三 (10 fps)</option>
-                  <option value={4}>一拍四 (7.5 fps · 推荐)</option>
-                  <option value={5}>一拍五 (6 fps · 极狠)</option>
+                  <option value={3}>一拍三 · 10 fps</option>
+                  <option value={4}>一拍四 · 7.5 fps</option>
+                  <option value={5}>一拍五 · 6 fps</option>
                 </select>
               </div>
               <div className="field-row">
-                <label>满屏停留拍数</label>
+                <label>满屏停留</label>
                 <select
                   value={stillBeats}
                   onChange={(e) => setStillBeats(Number(e.target.value))}
                 >
                   <option value={1}>1 拍</option>
-                  <option value={2}>2 拍 (默认)</option>
+                  <option value={2}>2 拍</option>
                   <option value={3}>3 拍</option>
                 </select>
               </div>
             </div>
 
-            <div className="section-card">
+            <div className="inspector-section">
               <div className="section-title">
-                <span>背景音乐 (BGM)</span>
+                <span>配乐</span>
                 <button className="ghost" onClick={() => setUploadModalMode("audio")}>
-                  <Music size={12} /> 选音频 / 视频
+                  <Music size={12} strokeWidth={1.75} /> 导入
                 </button>
               </div>
 
               {activePreset && (
                 <button
                   onClick={() => applyBuiltInPreset(images, false)}
-                  style={{ width: "100%", justifyContent: "center", fontSize: 11 }}
+                  style={{ width: "100%", justifyContent: "center" }}
                 >
-                  <Sparkles size={12} color="#f59e0b" /> 套用内置爆款神曲 (15精准鼓点)
+                  <Sparkles size={12} strokeWidth={1.8} color="var(--accent)" /> 套用内置神曲
                 </button>
               )}
 
               {audioPath ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div className="hint-text" style={{ wordBreak: "break-all" }}>
-                    已载入：{audioName || audioPath.split(/[\\/]/).pop()} ({audioDuration.toFixed(2)}s)
+                  <div
+                    className="hint-text tabular"
+                    title={audioName || audioPath}
+                    style={{
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {audioName || audioPath.split(/[\\/]/).pop()} · {audioDuration.toFixed(2)}s
                   </div>
                   <audio
                     ref={bgmPreviewAudioRef}
+                    className="dark-audio"
                     controls
                     src={audioStreamUrl(audioPath)}
-                    style={{ width: "100%", height: 32 }}
                   />
                 </div>
               ) : (
-                <div className="hint-text">可选：拖入 MP3 或 MP4 自动提取音轨</div>
+                <div className="hint-text">未载入配乐</div>
               )}
 
               <div className="field-row">
-                <label>时间分配方式</label>
+                <label>节奏</label>
                 <select
                   value={timingMode}
                   onChange={(e) => {
@@ -1321,18 +1248,19 @@ export default function App() {
                     setTimingMode(v);
                   }}
                 >
-                  <option value="uniform">每张固定秒数</option>
+                  <option value="uniform">固定秒数</option>
                   <option value="bgm_fit" disabled={!audioPath}>
-                    自动均分 BGM 时长
+                    均分配乐
                   </option>
-                  <option value="custom">手动微调每张时间点</option>
+                  <option value="custom">自定义卡点</option>
                 </select>
               </div>
 
               {timingMode === "uniform" && (
                 <div className="field-row">
-                  <label>每张时长 (秒)</label>
+                  <label>每张时长 (s)</label>
                   <input
+                    className="tabular"
                     type="number"
                     step="0.05"
                     min="0.3"
@@ -1341,7 +1269,7 @@ export default function App() {
                     onChange={(e) =>
                       setUniformSecPerShot(Math.max(0.3, Number(e.target.value)))
                     }
-                    style={{ width: 80 }}
+                    style={{ width: 76, textAlign: "right" }}
                   />
                 </div>
               )}
@@ -1350,12 +1278,13 @@ export default function App() {
                 <div className="beats-list">
                   {beatTimes.map((t, idx) => (
                     <div className="beat-row" key={idx}>
-                      <span style={{ color: "var(--muted)" }}>
+                      <span className="tabular" style={{ color: "var(--muted)" }}>
                         {idx === transitionsCount
-                          ? "闭环落点"
-                          : `第 ${String(idx + 1).padStart(2, "0")} 张`}
+                          ? "闭环"
+                          : `#${String(idx + 1).padStart(2, "0")}`}
                       </span>
                       <input
+                        className="tabular"
                         type="number"
                         step="0.05"
                         value={t}
@@ -1369,8 +1298,9 @@ export default function App() {
                     </div>
                   ))}
                   <div className="beat-row">
-                    <span style={{ color: "var(--accent)" }}>总结束(s)</span>
+                    <span style={{ color: "var(--accent)" }}>总时长 (s)</span>
                     <input
+                      className="tabular"
                       type="number"
                       step="0.05"
                       value={endTime}
@@ -1381,10 +1311,10 @@ export default function App() {
               )}
             </div>
 
-            <div className="section-card">
+            <div className="inspector-section">
               <div className="section-title">
-                <span>导出成片</span>
-                <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                <span>导出</span>
+                <span className="section-meta tabular">
                   {outDims.width}×{outDims.height}
                 </span>
               </div>
@@ -1395,9 +1325,9 @@ export default function App() {
                   value={outputWidth}
                   onChange={(e) => setOutputWidth(Number(e.target.value))}
                 >
-                  <option value={1920}>1080P (宽 1920)</option>
-                  <option value={2560}>2K 超清 (宽 2560 · 推荐)</option>
-                  <option value={3840}>4K 极清 (宽 3840)</option>
+                  <option value={1920}>1080P</option>
+                  <option value={2560}>2K</option>
+                  <option value={3840}>4K</option>
                 </select>
               </div>
               <div className="field-row">
@@ -1406,24 +1336,24 @@ export default function App() {
                   type="text"
                   value={outputFilename}
                   onChange={(e) => setOutputFilename(e.target.value)}
-                  style={{ width: 150 }}
+                  style={{ width: 156 }}
                 />
               </div>
 
               <button
                 className="primary"
-                style={{ width: "100%", justifyContent: "center", padding: "9px 12px" }}
+                style={{ width: "100%", justifyContent: "center", padding: "10px 14px", fontSize: 13 }}
                 disabled={images.length < 2 || renderJob?.status === "running"}
                 onClick={handleStartRender}
               >
-                <Film size={14} />
+                <Film size={14} strokeWidth={1.8} />
                 {renderJob?.status === "running"
-                  ? `渲染中 ${renderJob.progress}%...`
-                  : "开始本地高清渲染"}
+                  ? `导出中 ${renderJob.progress}%`
+                  : "导出成片"}
               </button>
 
               {renderJob && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div className="progress-bar">
                     <div className="progress-fill" style={{ width: `${renderJob.progress}%` }} />
                   </div>
@@ -1431,18 +1361,20 @@ export default function App() {
                   {renderJob.status === "done" && renderJob.result && (
                     <div style={{ display: "flex", gap: 6 }}>
                       <button
+                        className="primary"
                         style={{ flex: 1, justifyContent: "center" }}
                         onClick={() => setShowRenderModal(true)}
                       >
-                        <Play size={12} /> 观看 / 下载
+                        <Play size={12} /> 播放 / 下载
                       </button>
                       <button
+                        className="icon-btn"
                         onClick={() =>
                           openFolderInExplorer(renderJob.result!.output_path).catch(() => {})
                         }
-                        title="在系统资源管理器中打开所在文件夹"
+                        title="打开所在文件夹"
                       >
-                        <FolderOpen size={12} />
+                        <FolderOpen size={13} />
                       </button>
                     </div>
                   )}
