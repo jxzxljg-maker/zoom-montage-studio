@@ -22,7 +22,9 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  audioStreamUrl,
   browseFolder,
+  getRecentProjects,
   getRenderStatus,
   openFolderInExplorer,
   saveProject,
@@ -32,6 +34,7 @@ import {
   uploadAudio,
   uploadImages,
   type ProjectData,
+  type RecentProjectItem,
   type RenderStatusResponse,
   type ScannedImage,
 } from "./api";
@@ -42,9 +45,11 @@ import { UploadModal } from "./components/UploadModal";
 
 const DEFAULT_BOX: PipBox = { x: 0.72, y: 0.14, scale: 0.18 };
 const MAX_HISTORY = 80;
+const LAST_FOLDER_KEY = "zoom_montage_last_folder_v3";
 
 interface EditorSnapshot {
   images: ScannedImage[];
+  excludedPaths: string[];
   boxesByPath: Record<string, PipBox>;
   calibratedByPath: Record<string, boolean>;
 }
@@ -52,9 +57,12 @@ interface EditorSnapshot {
 export default function App() {
   const [folderPath, setFolderPath] = useState("");
   const [images, setImages] = useState<ScannedImage[]>([]);
+  const [excludedPaths, setExcludedPaths] = useState<string[]>([]);
+  const [recentProjects, setRecentProjects] = useState<RecentProjectItem[]>([]);
   const [boxesByPath, setBoxesByPath] = useState<Record<string, PipBox>>({});
   const [calibratedByPath, setCalibratedByPath] = useState<Record<string, boolean>>({});
   const [activeTransitionIdx, setActiveTransitionIdx] = useState(0);
+  const bgmPreviewAudioRef = useRef<HTMLAudioElement>(null);
 
   // V2：撤销 / 重做历史栈
   const [historyPast, setHistoryPast] = useState<EditorSnapshot[]>([]);
@@ -115,16 +123,17 @@ export default function App() {
       if (past.length === 0) return past;
       const previous = past[past.length - 1];
       setHistoryFuture((fut) => [
-        { images, boxesByPath, calibratedByPath },
+        { images, excludedPaths, boxesByPath, calibratedByPath },
         ...fut.slice(0, MAX_HISTORY - 1),
       ]);
       setImages(previous.images);
+      setExcludedPaths(previous.excludedPaths);
       setBoxesByPath(previous.boxesByPath);
       setCalibratedByPath(previous.calibratedByPath);
       setActiveTransitionIdx((idx) => Math.max(0, Math.min(idx, Math.max(0, previous.images.length - 1))));
       return past.slice(0, -1);
     });
-  }, [images, boxesByPath, calibratedByPath]);
+  }, [images, excludedPaths, boxesByPath, calibratedByPath]);
 
   const handleRedo = useCallback(() => {
     setHistoryFuture((fut) => {
@@ -132,15 +141,16 @@ export default function App() {
       const next = fut[0];
       setHistoryPast((past) => [
         ...past.slice(-(MAX_HISTORY - 1)),
-        { images, boxesByPath, calibratedByPath },
+        { images, excludedPaths, boxesByPath, calibratedByPath },
       ]);
       setImages(next.images);
+      setExcludedPaths(next.excludedPaths);
       setBoxesByPath(next.boxesByPath);
       setCalibratedByPath(next.calibratedByPath);
       setActiveTransitionIdx((idx) => Math.max(0, Math.min(idx, Math.max(0, next.images.length - 1))));
       return fut.slice(1);
     });
-  }, [images, boxesByPath, calibratedByPath]);
+  }, [images, excludedPaths, boxesByPath, calibratedByPath]);
 
   // 全局快捷键：Ctrl+Z 撤销，Ctrl+Shift+Z / Ctrl+Y 重做
   useEffect(() => {
@@ -223,63 +233,111 @@ export default function App() {
   );
 
   // 统一应用扫描/上传返回的结果
-  const applyScanResponse = (res: Awaited<ReturnType<typeof scanFolder>>, isAppend = false) => {
-    setFolderPath(res.folder_path);
-    setHistoryPast([]);
-    setHistoryFuture([]);
+  const applyScanResponse = useCallback(
+    (res: Awaited<ReturnType<typeof scanFolder>>, isAppend = false) => {
+      setFolderPath(res.folder_path);
+      try {
+        window.localStorage.setItem(LAST_FOLDER_KEY, res.folder_path);
+      } catch {}
+      setHistoryPast([]);
+      setHistoryFuture([]);
 
-    if (isAppend && images.length > 0) {
-      const existingPaths = new Set(images.map((im) => im.path));
-      const newlyAdded = res.images.filter((im) => !existingPaths.has(im.path));
-      setImages((prev) => [...prev, ...newlyAdded]);
-      setSaveToast(`已追加 ${newlyAdded.length} 张新图片`);
-      return;
-    }
-
-    let ordered = res.images;
-    const proj = res.saved_project;
-    if (proj) {
-      const byPath = new Map(res.images.map((im) => [im.path, im]));
-      const restored: ScannedImage[] = [];
-      for (const p of proj.orderPaths || []) {
-        const hit = byPath.get(p);
-        if (hit) {
-          restored.push(hit);
-          byPath.delete(p);
+      if (isAppend && images.length > 0) {
+        // 严格只追加本次新上传的 added_paths，彻底杜绝已删除图片“诈尸”复现
+        const addedSet = new Set(res.added_paths || []);
+        const existingPaths = new Set(images.map((im) => im.path));
+        const newlyAdded = res.images.filter(
+          (im) => addedSet.has(im.path) && !existingPaths.has(im.path)
+        );
+        if (newlyAdded.length > 0) {
+          setImages((prev) => [...prev, ...newlyAdded]);
+          setExcludedPaths((prev) => prev.filter((p) => !addedSet.has(p)));
+          setSaveToast(`已追加 ${newlyAdded.length} 张新图片`);
         }
+        return;
       }
-      for (const rest of byPath.values()) restored.push(rest);
-      ordered = restored;
 
-      setBoxesByPath(proj.boxesByPath || {});
-      setCalibratedByPath(proj.calibratedByPath || {});
-      if (proj.aspectPresetId) setAspectPresetId(proj.aspectPresetId);
-      if (proj.customRatioW) setCustomRatioW(proj.customRatioW);
-      if (proj.customRatioH) setCustomRatioH(proj.customRatioH);
-      if (typeof proj.loop === "boolean") setLoop(proj.loop);
-      if (proj.holdFrames) setHoldFrames(proj.holdFrames);
-      if (proj.stillBeats) setStillBeats(proj.stillBeats);
-      if (proj.timingMode) setTimingMode(proj.timingMode);
-      if (proj.uniformSecPerShot) setUniformSecPerShot(proj.uniformSecPerShot);
-      if (proj.beatTimes) setCustomBeats(proj.beatTimes);
-      if (proj.endTime) setCustomEndTime(proj.endTime);
-      if (proj.audioPath) {
-        setAudioPath(proj.audioPath);
-        setAudioName(proj.audioPath.split(/[\\/]/).pop() || "");
+      const proj = res.saved_project;
+      const exclSet = new Set<string>(proj?.excludedPaths || []);
+      const visibleImages = res.images.filter((im) => !exclSet.has(im.path));
+
+      let ordered = visibleImages;
+      if (proj) {
+        const byPath = new Map(visibleImages.map((im) => [im.path, im]));
+        const restored: ScannedImage[] = [];
+        for (const p of proj.orderPaths || []) {
+          const hit = byPath.get(p);
+          if (hit) {
+            restored.push(hit);
+            byPath.delete(p);
+          }
+        }
+        for (const rest of byPath.values()) restored.push(rest);
+        ordered = restored;
+
+        setExcludedPaths(Array.from(exclSet));
+        setBoxesByPath(proj.boxesByPath || {});
+        setCalibratedByPath(proj.calibratedByPath || {});
+        if (proj.aspectPresetId) setAspectPresetId(proj.aspectPresetId);
+        if (proj.customRatioW) setCustomRatioW(proj.customRatioW);
+        if (proj.customRatioH) setCustomRatioH(proj.customRatioH);
+        if (typeof proj.loop === "boolean") setLoop(proj.loop);
+        if (proj.holdFrames) setHoldFrames(proj.holdFrames);
+        if (proj.stillBeats) setStillBeats(proj.stillBeats);
+        if (proj.timingMode) setTimingMode(proj.timingMode);
+        if (proj.uniformSecPerShot) setUniformSecPerShot(proj.uniformSecPerShot);
+        if (proj.beatTimes) setCustomBeats(proj.beatTimes);
+        if (proj.endTime) setCustomEndTime(proj.endTime);
+        if (proj.audioPath) {
+          setAudioPath(proj.audioPath);
+          setAudioName(proj.audioPath.split(/[\\/]/).pop() || "");
+        } else {
+          setAudioPath("");
+          setAudioName("");
+        }
+        if (proj.audioDuration) setAudioDuration(proj.audioDuration);
+        if (proj.outputWidth) setOutputWidth(proj.outputWidth);
+        if (proj.outputFilename) setOutputFilename(proj.outputFilename);
+        setSaveToast("已自动恢复上次工程进度");
+      } else {
+        setExcludedPaths([]);
+        setBoxesByPath({});
+        setCalibratedByPath({});
+        setAudioPath("");
+        setAudioName("");
+        setAudioDuration(0);
       }
-      if (proj.audioDuration) setAudioDuration(proj.audioDuration);
-      if (proj.outputWidth) setOutputWidth(proj.outputWidth);
-      if (proj.outputFilename) setOutputFilename(proj.outputFilename);
-      setSaveToast("已自动恢复上次工程进度");
-    } else {
-      setBoxesByPath({});
-      setCalibratedByPath({});
+
+      setImages(ordered);
+      setActiveTransitionIdx(0);
+      setMode("calibrate");
+    },
+    [images]
+  );
+
+  // 页面启动 / 刷新时自动加载最近工程列表，并自动恢复上次打开的项目（防止刷新变空白）
+  const didInitRef = useRef(false);
+  useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
+
+    getRecentProjects().then((list) => setRecentProjects(list)).catch(() => {});
+
+    let lastFolder = "";
+    try {
+      lastFolder = window.localStorage.getItem(LAST_FOLDER_KEY) || "";
+    } catch {}
+
+    if (lastFolder) {
+      scanFolder(lastFolder)
+        .then((res) => applyScanResponse(res, false))
+        .catch(() => {
+          try {
+            window.localStorage.removeItem(LAST_FOLDER_KEY);
+          } catch {}
+        });
     }
-
-    setImages(ordered);
-    setActiveTransitionIdx(0);
-    setMode("calibrate");
-  };
+  }, [applyScanResponse]);
 
   const handleScanFolderPath = async (pathToScan: string) => {
     setErrorMsg("");
@@ -314,7 +372,7 @@ export default function App() {
   // 自动保存工程 JSON
   const buildProjectSnapshot = useCallback((): ProjectData => {
     return {
-      version: 2,
+      version: 3,
       aspectPresetId,
       customRatioW,
       customRatioH,
@@ -330,6 +388,7 @@ export default function App() {
       outputWidth,
       outputFilename,
       orderPaths: images.map((i) => i.path),
+      excludedPaths,
       boxesByPath,
       calibratedByPath,
     };
@@ -349,6 +408,7 @@ export default function App() {
     outputWidth,
     outputFilename,
     images,
+    excludedPaths,
     boxesByPath,
     calibratedByPath,
   ]);
@@ -380,23 +440,28 @@ export default function App() {
     (next: PipBox) => {
       if (!fgImage) return;
       if (!liveStartSnapRef.current) {
-        liveStartSnapRef.current = { images, boxesByPath, calibratedByPath };
+        liveStartSnapRef.current = { images, excludedPaths, boxesByPath, calibratedByPath };
       }
       setBoxesByPath((prev) => ({ ...prev, [fgImage.path]: clampPipBox(next) }));
     },
-    [fgImage, images, boxesByPath, calibratedByPath]
+    [fgImage, images, excludedPaths, boxesByPath, calibratedByPath]
   );
 
   // 松手或一次性操作（居中、重置、方向键、数值输入）提交历史快照
   const handleCommitBox = useCallback(
     (next: PipBox) => {
       if (!fgImage) return;
-      const snapToPush = liveStartSnapRef.current ?? { images, boxesByPath, calibratedByPath };
+      const snapToPush = liveStartSnapRef.current ?? {
+        images,
+        excludedPaths,
+        boxesByPath,
+        calibratedByPath,
+      };
       liveStartSnapRef.current = null;
       pushHistory(snapToPush);
       setBoxesByPath((prev) => ({ ...prev, [fgImage.path]: clampPipBox(next) }));
     },
-    [fgImage, images, boxesByPath, calibratedByPath, pushHistory]
+    [fgImage, images, excludedPaths, boxesByPath, calibratedByPath, pushHistory]
   );
 
   const handleConfirmNext = useCallback(() => {
@@ -415,7 +480,7 @@ export default function App() {
   // 序列重排操作（全部接入 Undo/Redo 历史栈）
   const reorderImages = (fromIdx: number, toIdx: number) => {
     if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || toIdx >= images.length) return;
-    pushHistory({ images, boxesByPath, calibratedByPath });
+    pushHistory({ images, excludedPaths, boxesByPath, calibratedByPath });
     setImages((prev) => {
       const copy = [...prev];
       const [moved] = copy.splice(fromIdx, 1);
@@ -429,8 +494,12 @@ export default function App() {
 
   const removeImage = (idx: number) => {
     if (images.length <= 2) return;
-    pushHistory({ images, boxesByPath, calibratedByPath });
+    const removed = images[idx];
+    pushHistory({ images, excludedPaths, boxesByPath, calibratedByPath });
     setImages((prev) => prev.filter((_, i) => i !== idx));
+    if (removed) {
+      setExcludedPaths((prev) => (prev.includes(removed.path) ? prev : [...prev, removed.path]));
+    }
     setActiveTransitionIdx((cur) => Math.max(0, Math.min(cur, images.length - 2)));
   };
 
@@ -607,6 +676,7 @@ export default function App() {
           <button
             className={mode === "preview" ? "active" : ""}
             onClick={() => {
+              if (bgmPreviewAudioRef.current) bgmPreviewAudioRef.current.pause();
               setIsFullscreen(false);
               setMode("preview");
             }}
@@ -761,6 +831,40 @@ export default function App() {
                 <button className="primary" onClick={() => setUploadModalMode("images")}>
                   <ImagePlus size={14} /> 导入图片素材
                 </button>
+                {recentProjects.length > 0 && (
+                  <div
+                    style={{
+                      width: "100%",
+                      marginTop: 12,
+                      padding: 12,
+                      borderRadius: 10,
+                      background: "var(--panel)",
+                      border: "1px solid var(--border)",
+                      textAlign: "left",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>
+                      最近保存的工程（点击一键恢复）
+                    </div>
+                    {recentProjects.slice(0, 5).map((rp) => (
+                      <button
+                        key={rp.folder_path}
+                        style={{ justifyContent: "space-between", width: "100%" }}
+                        onClick={() => handleScanFolderPath(rp.folder_path)}
+                      >
+                        <span>
+                          {rp.name} · {rp.image_count}张 (已标{rp.calibrated_count})
+                        </span>
+                        <span style={{ fontSize: 10, color: "var(--muted)" }}>
+                          {rp.updated_at}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -897,8 +1001,16 @@ export default function App() {
               </div>
 
               {audioPath ? (
-                <div className="hint-text" style={{ wordBreak: "break-all" }}>
-                  已载入：{audioName || audioPath.split(/[\\/]/).pop()} ({audioDuration.toFixed(2)}s)
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div className="hint-text" style={{ wordBreak: "break-all" }}>
+                    已载入：{audioName || audioPath.split(/[\\/]/).pop()} ({audioDuration.toFixed(2)}s)
+                  </div>
+                  <audio
+                    ref={bgmPreviewAudioRef}
+                    controls
+                    src={audioStreamUrl(audioPath)}
+                    style={{ width: "100%", height: 32 }}
+                  />
                 </div>
               ) : (
                 <div className="hint-text">可选：拖入 MP3 或 MP4 自动提取音轨</div>

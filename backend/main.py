@@ -101,7 +101,45 @@ def _scan_dir_images(folder: Path) -> list[dict[str, Any]]:
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "2.0.0"}
+    return {"status": "ok", "version": "3.0.0-dev"}
+
+
+@app.get("/api/recent-projects")
+def recent_projects():
+    """扫描 backend/workspaces 下最近保存的工程列表，方便用户一键找回"""
+    results = []
+    if WORKSPACES_DIR.is_dir():
+        for entry in sorted(
+            (d for d in WORKSPACES_DIR.iterdir() if d.is_dir()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        ):
+            imgs = _scan_dir_images(entry)
+            if not imgs:
+                continue
+            proj_file = entry / PROJECT_FILENAME
+            calibrated = 0
+            active_count = len(imgs)
+            updated_ts = entry.stat().st_mtime
+            if proj_file.is_file():
+                updated_ts = max(updated_ts, proj_file.stat().st_mtime)
+                try:
+                    pdata = json.loads(proj_file.read_text(encoding="utf-8"))
+                    excl = set(pdata.get("excludedPaths") or [])
+                    active_imgs = [im for im in imgs if im["path"] not in excl]
+                    active_count = len(active_imgs)
+                    cal_map = pdata.get("calibratedByPath") or {}
+                    calibrated = sum(1 for im in active_imgs if cal_map.get(im["path"]))
+                except Exception:
+                    pass
+            results.append({
+                "name": entry.name,
+                "folder_path": str(entry),
+                "image_count": active_count,
+                "calibrated_count": calibrated,
+                "updated_at": datetime.fromtimestamp(updated_ts).strftime("%Y-%m-%d %H:%M"),
+            })
+    return {"projects": results[:15]}
 
 
 @app.post("/api/browse-folder")
