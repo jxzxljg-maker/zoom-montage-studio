@@ -409,15 +409,15 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
           >
             {pipSelected && (
               <div
-                className="cal-pip-badge"
+                className="cal-pip-badge tabular"
                 style={{
                   transform: `scale(${handleScale})`,
                   transformOrigin: "left bottom",
-                  top: `${-22 * handleScale}px`,
+                  top: `${-24 * handleScale}px`,
                 }}
               >
-                小图 #{String(fgIndex + 1).padStart(2, "0")} → 大图 #
-                {String(bgIndex + 1).padStart(2, "0")} · {(box.scale * 100).toFixed(1)}%
+                #{String(fgIndex + 1).padStart(2, "0")} → #{String(bgIndex + 1).padStart(2, "0")} ·{" "}
+                {(box.scale * 100).toFixed(1)}%
               </div>
             )}
 
@@ -457,67 +457,77 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
       </div>
 
       <div className="stage-toolbar">
-        <button onClick={onPrev}>
-          <ChevronLeft size={14} /> 上一张
+        <button className="ghost" onClick={onPrev} title="上一张">
+          <ChevronLeft size={14} strokeWidth={1.8} /> 上一张
         </button>
 
-        {/* 撤销 / 重做按钮（对应 Ctrl+Z / Ctrl+Shift+Z） */}
-        <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+        <div className="toolbar-sep" />
+
+        <div className="toolbar-group">
           <button
-            className="icon-btn"
+            className="ghost icon-btn"
             disabled={!canUndo}
             onClick={onUndo}
-            title="撤销上一步 (Ctrl+Z)"
+            title="撤销 (Ctrl+Z)"
           >
-            <Undo2 size={14} />
+            <Undo2 size={14} strokeWidth={1.75} />
           </button>
           <button
-            className="icon-btn"
+            className="ghost icon-btn"
             disabled={!canRedo}
             onClick={onRedo}
-            title="重做下一步 (Ctrl+Shift+Z)"
+            title="重做 (Ctrl+Shift+Z)"
           >
-            <Redo2 size={14} />
+            <Redo2 size={14} strokeWidth={1.75} />
           </button>
         </div>
 
-        {/* 画布放大/缩小 & 全屏标定 */}
-        <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+        <div className="toolbar-sep" />
+
+        <div className="toolbar-group">
           <button
-            className="icon-btn"
+            className="ghost icon-btn"
             onClick={() => setZoomSafe(viewZoom / 1.25)}
             disabled={viewZoom <= 1}
-            title="缩小画布视图"
+            title="缩小画布"
           >
-            <ZoomOut size={14} />
+            <ZoomOut size={14} strokeWidth={1.75} />
           </button>
           <button
-            className="ghost"
+            className="ghost tabular"
             onClick={() => setZoomSafe(1)}
-            style={{ minWidth: 44, justifyContent: "center", fontSize: 11 }}
-            title="点击恢复 100% 适配视角（Ctrl+滚轮可缩放画布，空格+拖拽可平移）"
+            style={{ minWidth: 46, justifyContent: "center", fontSize: 11 }}
+            title="重置 100%（Ctrl+滚轮缩放画布，空格拖拽平移）"
           >
             {Math.round(viewZoom * 100)}%
           </button>
           <button
-            className="icon-btn"
+            className="ghost icon-btn"
             onClick={() => setZoomSafe(viewZoom * 1.25)}
             disabled={viewZoom >= 6}
-            title="放大画布视图精细对齐"
+            title="放大画布"
           >
-            <ZoomIn size={14} />
+            <ZoomIn size={14} strokeWidth={1.75} />
           </button>
           <button
-            className="icon-btn"
+            className={`ghost icon-btn ${isFullscreen ? "active" : ""}`}
             onClick={onToggleFullscreen}
-            title={isFullscreen ? "退出全屏标定 (Esc)" : "全屏画布精细标定"}
+            title={isFullscreen ? "退出全屏 (Esc)" : "全屏标定"}
           >
-            {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            {isFullscreen ? (
+              <Minimize2 size={14} strokeWidth={1.75} />
+            ) : (
+              <Maximize2 size={14} strokeWidth={1.75} />
+            )}
           </button>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ color: "var(--muted)", fontSize: 12 }}>小图透明度</span>
+        <div className="toolbar-sep" />
+
+        <div className="toolbar-group" style={{ gap: 6 }}>
+          <span className="toolbar-opacity-label" style={{ color: "var(--muted)", fontSize: 11 }}>
+            不透明度
+          </span>
           <input
             type="range"
             min={0.25}
@@ -525,45 +535,55 @@ export const CalibrationCanvas: React.FC<CalibrationCanvasProps> = ({
             step={0.05}
             value={opacity}
             onChange={(e) => setOpacity(Number(e.target.value))}
-            style={{ width: 78 }}
+            style={{ width: 72 }}
           />
-          <span style={{ fontSize: 11, width: 30 }}>{Math.round(opacity * 100)}%</span>
+          <span className="tabular" style={{ fontSize: 11, color: "var(--text-secondary)", width: 32 }}>
+            {Math.round(opacity * 100)}%
+          </span>
         </div>
 
-        <button onClick={() => setShowGrid((v) => !v)}>
-          <Grid size={13} /> {showGrid ? "隐藏网格" : "三分线"}
-        </button>
+        <div className="toolbar-sep" />
 
-        <button
-          onClick={() => {
-            setPipSelected(true);
-            onCommitBox(
-              clampPipBox({
-                x: (1 - box.scale) / 2,
-                y: (1 - box.scale) / 2,
-                scale: box.scale,
-              })
-            );
-          }}
-        >
-          <Crosshair size={13} /> 居中
-        </button>
-
-        <button
-          onClick={() => {
-            setPipSelected(true);
-            onCommitBox({ x: 0.72, y: 0.14, scale: 0.18 });
-          }}
-        >
-          <RotateCcw size={13} /> 重置
-        </button>
-
-        <span className="hint-text">点大图空白隐边框 · Ctrl+滚轮放大 · 方向键微调</span>
+        <div className="toolbar-group">
+          <button
+            className={`ghost ${showGrid ? "active" : ""}`}
+            onClick={() => setShowGrid((v) => !v)}
+            title="三分构图参考线"
+          >
+            <Grid size={13} strokeWidth={1.75} /> 三分线
+          </button>
+          <button
+            className="ghost"
+            onClick={() => {
+              setPipSelected(true);
+              onCommitBox(
+                clampPipBox({
+                  x: (1 - box.scale) / 2,
+                  y: (1 - box.scale) / 2,
+                  scale: box.scale,
+                })
+              );
+            }}
+            title="小图居中"
+          >
+            <Crosshair size={13} strokeWidth={1.75} /> 居中
+          </button>
+          <button
+            className="ghost"
+            onClick={() => {
+              setPipSelected(true);
+              onCommitBox({ x: 0.72, y: 0.14, scale: 0.18 });
+            }}
+            title="重置位置"
+          >
+            <RotateCcw size={13} strokeWidth={1.75} /> 重置
+          </button>
+        </div>
 
         <div className="spacer" />
 
-        <button className="primary" onClick={onConfirmNext}>
-          <Check size={14} /> 确定并下一张 <ChevronRight size={14} />
+        <button className="primary" onClick={onConfirmNext} title="确认并标定下一张 (Enter)">
+          <Check size={13} strokeWidth={2.2} /> 下一张 <ChevronRight size={13} strokeWidth={2} />
         </button>
       </div>
     </div>
