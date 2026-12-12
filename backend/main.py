@@ -324,19 +324,25 @@ class OpenFolderRequest(BaseModel):
 
 @app.post("/api/open-folder")
 def open_folder(req: OpenFolderRequest):
+    import ctypes
     p = Path(req.path.strip().strip('"'))
     if not p.exists():
         raise HTTPException(status_code=404, detail="路径不存在")
     norm_p = os.path.normpath(str(p))
-    try:
-        if p.is_file():
-            # Windows explorer /select,"<path>" 必须连在一起传字符串，否则中文路径会失效
-            subprocess.Popen(f'explorer /select,"{norm_p}"')
-        else:
-            os.startfile(norm_p)
-    except Exception:
-        target_dir = str(p.parent if p.is_file() else p)
-        os.startfile(os.path.normpath(target_dir))
+    # 使用 Win32 ShellExecuteW(..., SW_SHOWNORMAL=1)，避免后台服务继承 SW_HIDE 导致资源管理器不弹前台
+    SW_SHOWNORMAL = 1
+    if p.is_file():
+        ret = ctypes.windll.shell32.ShellExecuteW(
+            None, "open", "explorer.exe", f'/select,"{norm_p}"', None, SW_SHOWNORMAL
+        )
+        if ret <= 32:
+            ctypes.windll.shell32.ShellExecuteW(
+                None, "open", os.path.normpath(str(p.parent)), None, None, SW_SHOWNORMAL
+            )
+    else:
+        ctypes.windll.shell32.ShellExecuteW(
+            None, "open", norm_p, None, None, SW_SHOWNORMAL
+        )
     return {"opened": True}
 
 
