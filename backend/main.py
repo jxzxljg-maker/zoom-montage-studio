@@ -121,6 +121,7 @@ def recent_projects():
             calibrated = 0
             active_count = len(imgs)
             updated_ts = entry.stat().st_mtime
+            active_imgs = imgs
             if proj_file.is_file():
                 updated_ts = max(updated_ts, proj_file.stat().st_mtime)
                 try:
@@ -132,9 +133,11 @@ def recent_projects():
                     calibrated = sum(1 for im in active_imgs if cal_map.get(im["path"]))
                 except Exception:
                     pass
+            cover_path = active_imgs[0]["path"] if active_imgs else imgs[0]["path"]
             results.append({
                 "name": entry.name,
                 "folder_path": str(entry),
+                "cover_path": cover_path,
                 "image_count": active_count,
                 "calibrated_count": calibrated,
                 "updated_at": datetime.fromtimestamp(updated_ts).strftime("%Y-%m-%d %H:%M"),

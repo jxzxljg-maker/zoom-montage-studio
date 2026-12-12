@@ -33,6 +33,7 @@ export interface ProjectData {
 export interface RecentProjectItem {
   name: string;
   folder_path: string;
+  cover_path?: string;
   image_count: number;
   calibrated_count: number;
   updated_at: string;

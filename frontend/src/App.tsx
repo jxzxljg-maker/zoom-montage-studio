@@ -14,6 +14,7 @@ import {
   Circle,
   Film,
   FolderOpen,
+  Home,
   ImagePlus,
   Music,
   Play,
@@ -68,9 +69,10 @@ export default function App() {
   const [historyPast, setHistoryPast] = useState<EditorSnapshot[]>([]);
   const [historyFuture, setHistoryFuture] = useState<EditorSnapshot[]>([]);
 
-  // V2：UI 模式（简单版 vs 详细版）+ 工作模式（标定 vs 实时预览）+ 全屏标定
+  // V2：UI 模式（简单版 vs 详细版）+ 工作模式（标定 vs 实时预览）+ 全屏标定 + PS同款主页视图
   const [uiLevel, setUiLevel] = useState<"simple" | "pro">("pro");
   const [mode, setMode] = useState<"calibrate" | "preview">("calibrate");
+  const [showHome, setShowHome] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // V2：弹窗状态（上传图片/音频弹窗、成片播放弹窗）
@@ -311,6 +313,7 @@ export default function App() {
       setImages(ordered);
       setActiveTransitionIdx(0);
       setMode("calibrate");
+      setShowHome(false);
     },
     [images]
   );
@@ -353,9 +356,17 @@ export default function App() {
     }
   };
 
+  const handleGoHome = () => {
+    if (bgmPreviewAudioRef.current) bgmPreviewAudioRef.current.pause();
+    setIsFullscreen(false);
+    setShowHome(true);
+    getRecentProjects().then((list) => setRecentProjects(list)).catch(() => {});
+  };
+
   const handleUploadImages = async (files: File[]) => {
     setErrorMsg("");
-    const isAppend = Boolean(folderPath && images.length > 0);
+    // 若在主页点击导入图片，则新建一个独立项目文件夹；在编辑页则追加到当前项目
+    const isAppend = !showHome && Boolean(folderPath && images.length > 0);
     const res = await uploadImages(files, isAppend ? folderPath : "");
     applyScanResponse(res, isAppend);
   };
@@ -593,10 +604,24 @@ export default function App() {
     <div className="app-shell">
       {/* 顶部工具栏 */}
       <header className="topbar">
-        <div className="brand">ZOOM MONTAGE V2</div>
+        <button
+          className={showHome || images.length < 2 ? "primary" : ""}
+          onClick={() => {
+            if (showHome && images.length >= 2) {
+              setShowHome(false);
+            } else {
+              handleGoHome();
+            }
+          }}
+          title="返回主页 / 切换项目（参考 PS 主页入口）"
+        >
+          <Home size={14} /> {showHome && images.length >= 2 ? "返回编辑" : "主页"}
+        </button>
+
+        <div className="brand">无限画中画</div>
 
         <button className="primary" onClick={() => setUploadModalMode("images")}>
-          <ImagePlus size={14} /> {images.length > 0 ? "添加 / 换文件夹" : "导入图片"}
+          <ImagePlus size={14} /> {showHome || images.length === 0 ? "新建 / 导入项目" : "追加图片"}
         </button>
 
         <select
@@ -701,7 +726,163 @@ export default function App() {
         </div>
       )}
 
-      {/* 主工作区 */}
+      {/* 主页（PS 风格项目选择器） vs 三栏编辑工作区 */}
+      {showHome || images.length < 2 ? (
+        <div
+          style={{
+            flex: 1,
+            overflowY: "auto",
+            padding: "32px 40px",
+            display: "flex",
+            flexDirection: "column",
+            gap: 24,
+            background: "radial-gradient(circle at top, #171c26 0%, #0c0e12 65%)",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 12,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 22, fontWeight: 700, color: "var(--text)" }}>
+                无限画中画工作台 · 主页
+              </div>
+              <div className="hint-text" style={{ marginTop: 4 }}>
+                选择一个最近工程继续编辑，或者拖入新照片开启一个新项目
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 10 }}>
+              {images.length >= 2 && (
+                <button onClick={() => setShowHome(false)}>返回当前正在编辑的项目</button>
+              )}
+              <button
+                className="primary"
+                style={{ padding: "8px 16px" }}
+                onClick={() => setUploadModalMode("images")}
+              >
+                <ImagePlus size={15} /> 新建项目 / 导入图片
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                color: "var(--muted)",
+                marginBottom: 12,
+              }}
+            >
+              最近保存的工程 ({recentProjects.length})
+            </div>
+
+            {recentProjects.length === 0 ? (
+              <div
+                style={{
+                  padding: 48,
+                  borderRadius: 12,
+                  border: "1px dashed var(--border)",
+                  textAlign: "center",
+                  color: "var(--muted)",
+                }}
+              >
+                <Film size={36} color="#f59e0b" style={{ marginBottom: 10 }} />
+                <div>还没有历史工程，点击右上角「新建项目 / 导入图片」开始吧</div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+                  gap: 16,
+                }}
+              >
+                {recentProjects.map((rp) => {
+                  const isCurrent = rp.folder_path === folderPath;
+                  return (
+                    <div
+                      key={rp.folder_path}
+                      onClick={() => handleScanFolderPath(rp.folder_path)}
+                      style={{
+                        background: "var(--panel)",
+                        border: isCurrent
+                          ? "1.5px solid var(--accent)"
+                          : "1px solid var(--border)",
+                        borderRadius: 10,
+                        overflow: "hidden",
+                        cursor: "pointer",
+                        transition: "transform 0.12s, border-color 0.12s",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: "100%",
+                          aspectRatio: "19.5 / 9",
+                          background: "#000",
+                          position: "relative",
+                          overflow: "hidden",
+                        }}
+                      >
+                        {rp.cover_path && (
+                          <img
+                            src={thumbUrl(rp.cover_path, 480)}
+                            alt={rp.name}
+                            style={{
+                              width: "100%",
+                              height: "100%",
+                              objectFit: "cover",
+                              display: "block",
+                            }}
+                          />
+                        )}
+                        {isCurrent && (
+                          <span
+                            style={{
+                              position: "absolute",
+                              right: 8,
+                              top: 8,
+                              background: "var(--accent)",
+                              color: "#111",
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: "2px 7px",
+                              borderRadius: 4,
+                            }}
+                          >
+                            当前项目
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ padding: "10px 12px" }}>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{rp.name}</div>
+                        <div
+                          className="hint-text"
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            marginTop: 4,
+                          }}
+                        >
+                          <span>
+                            {rp.image_count} 张图 · 已标 {rp.calibrated_count}
+                          </span>
+                          <span>{rp.updated_at}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
       <div
         className={`workspace ${isFullscreen ? "fullscreen" : isSimple ? "simple" : ""}`}
       >
@@ -817,58 +998,7 @@ export default function App() {
         )}
 
         {/* 中央画布 / 实时预览 */}
-        {images.length < 2 ? (
-          <div className="stage-center">
-            <div className="stage-viewport">
-              <div className="empty-state">
-                <Film size={44} color="#f59e0b" />
-                <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text)" }}>
-                  拖入照片，开始制作无限画中画
-                </div>
-                <div className="hint-text">
-                  可以直接把多张照片拖进弹窗（系统自动帮你建文件夹），也可以扫描本地/NAS 文件夹。
-                </div>
-                <button className="primary" onClick={() => setUploadModalMode("images")}>
-                  <ImagePlus size={14} /> 导入图片素材
-                </button>
-                {recentProjects.length > 0 && (
-                  <div
-                    style={{
-                      width: "100%",
-                      marginTop: 12,
-                      padding: 12,
-                      borderRadius: 10,
-                      background: "var(--panel)",
-                      border: "1px solid var(--border)",
-                      textAlign: "left",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 6,
-                    }}
-                  >
-                    <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>
-                      最近保存的工程（点击一键恢复）
-                    </div>
-                    {recentProjects.slice(0, 5).map((rp) => (
-                      <button
-                        key={rp.folder_path}
-                        style={{ justifyContent: "space-between", width: "100%" }}
-                        onClick={() => handleScanFolderPath(rp.folder_path)}
-                      >
-                        <span>
-                          {rp.name} · {rp.image_count}张 (已标{rp.calibrated_count})
-                        </span>
-                        <span style={{ fontSize: 10, color: "var(--muted)" }}>
-                          {rp.updated_at}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : mode === "calibrate" ? (
+        {mode === "calibrate" ? (
           <CalibrationCanvas
             bgImage={bgImage}
             fgImage={fgImage}
@@ -1170,12 +1300,13 @@ export default function App() {
           </aside>
         )}
       </div>
+      )}
 
       {/* 拖拽上传弹窗（图片 / BGM 通用） */}
       {uploadModalMode && (
         <UploadModal
           mode={uploadModalMode}
-          hasExistingFolder={Boolean(folderPath && images.length > 0)}
+          hasExistingFolder={!showHome && Boolean(folderPath && images.length > 0)}
           defaultFolderInput={folderPath}
           onClose={() => setUploadModalMode(null)}
           onUploadImages={handleUploadImages}
