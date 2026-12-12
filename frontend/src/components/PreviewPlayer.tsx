@@ -126,12 +126,15 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     }
   }, [frameIdx, loadedCount, schedule, boxes, targetRatio, loop]);
 
-  // 播放循环
+  // 播放循环（严格保持画面与音频同步，闭环时音画一起无限循环，停止时音频立刻停）
   useEffect(() => {
-    if (!isPlaying || schedule.length === 0) return;
-
-    const startWall = performance.now() - (frameIdx / PREVIEW_FPS) * 1000;
     const audioEl = audioRef.current;
+    if (!isPlaying || schedule.length === 0) {
+      if (audioEl) audioEl.pause();
+      return;
+    }
+
+    let loopStartWall = performance.now() - (frameIdx / PREVIEW_FPS) * 1000;
     if (audioEl && audioPath) {
       audioEl.currentTime = frameIdx / PREVIEW_FPS;
       audioEl.muted = muted;
@@ -140,21 +143,28 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
     let rafId = 0;
     const tick = (now: number) => {
-      const elapsedSec = (now - startWall) / 1000;
+      const elapsedSec = (now - loopStartWall) / 1000;
       const nextF = Math.floor(elapsedSec * PREVIEW_FPS);
       if (nextF >= schedule.length) {
         if (loop) {
+          // 无缝重启下一轮：重置计时起点与音频进度，保持 RAF 持续运行
+          loopStartWall = now;
           setFrameIdx(0);
           if (audioEl && audioPath) {
             audioEl.currentTime = 0;
+            audioEl.muted = muted;
             audioEl.play().catch(() => {});
           }
-          // 重新触发 effect 实现无缝循环
+          rafId = requestAnimationFrame(tick);
           return;
         } else {
+          // 非闭环：画面停在最后一帧，音频立即停止
           setFrameIdx(schedule.length - 1);
           setIsPlaying(false);
-          if (audioEl) audioEl.pause();
+          if (audioEl) {
+            audioEl.pause();
+            audioEl.currentTime = 0;
+          }
           return;
         }
       }
@@ -167,7 +177,14 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
       cancelAnimationFrame(rafId);
       if (audioEl) audioEl.pause();
     };
-  }, [isPlaying, schedule.length, loop, audioPath, muted]);
+  }, [isPlaying, schedule.length, loop, audioPath]);
+
+  // 静音开关独立同步，不打断播放
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.muted = muted;
+    }
+  }, [muted]);
 
   const canvasW = 1080;
   const canvasH = Math.max(240, Math.round(canvasW / targetRatio));

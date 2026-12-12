@@ -25,8 +25,18 @@ export interface ProjectData {
   outputWidth: number;
   outputFilename: string;
   orderPaths: string[];
+  excludedPaths?: string[];
   boxesByPath: Record<string, PipBox>;
   calibratedByPath: Record<string, boolean>;
+}
+
+export interface RecentProjectItem {
+  name: string;
+  folder_path: string;
+  cover_path?: string;
+  image_count: number;
+  calibrated_count: number;
+  updated_at: string;
 }
 
 export interface ScanResponse {
@@ -70,6 +80,13 @@ export async function browseFolder(): Promise<string> {
   if (!res.ok) throw new Error("打开文件夹选择窗口失败");
   const data = await res.json();
   return data.path || "";
+}
+
+export async function getRecentProjects(): Promise<RecentProjectItem[]> {
+  const res = await fetch("/api/recent-projects");
+  if (!res.ok) return [];
+  const data = await res.json();
+  return data.projects || [];
 }
 
 export async function uploadImages(files: File[], folderPath = ""): Promise<ScanResponse> {
