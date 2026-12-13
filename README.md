@@ -17,8 +17,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jxzxljg-maker/zoom-montage-studio/releases/download/v5.0.0/ZoomMontageStudio_v5_Demo.mp4"><b>▶ 观看 20 秒完整功能演示视频 (Watch 20s Demo Video)</b></a>
-  &nbsp;·&nbsp;
   <a href="#极速上手两种方式">快速开始</a>
   &nbsp;·&nbsp;
   <a href="#english-overview">English Overview</a>
