@@ -24,6 +24,10 @@
   <a href="#english-overview">English Overview</a>
 </p>
 
+
+https://github.com/user-attachments/assets/fd7ab626-b853-4f12-9e8c-91d6d159f6ac
+
+
 ---
 
 ## 核心亮点
